@@ -974,7 +974,7 @@ function progressStats(tasks) {
   return { total, done, open: total - done, dueToday, overdue, percent: total ? Math.round((done / total) * 100) : 0 };
 }
 
-// M12 progress overview, compact: 28px ring + "75% shipped" + open / due today / overdue.
+// M12 progress overview, compact: 28px ring + "75% completed" + open / due today / overdue.
 function ProgressSummary({ tasks }) {
   const stats = progressStats(tasks);
   const radius = 11;
@@ -1004,7 +1004,7 @@ function ProgressSummary({ tasks }) {
         className="whitespace-nowrap font-heading text-sm font-semibold text-ink-primary"
         title={stats.total ? `${stats.done} of ${stats.total} tasks done` : 'No tasks yet'}
       >
-        {stats.percent}% shipped
+        {stats.percent}% completed
       </p>
       <span aria-hidden="true" className="h-4 w-px shrink-0 bg-ink-primary/10" />
       <dl className="flex items-center gap-3 whitespace-nowrap text-xs">
