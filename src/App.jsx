@@ -31,6 +31,9 @@ import { useState, useEffect } from 'react';
  * @property {string} assignee
  * @property {string|null} dueDate     ISO 'YYYY-MM-DD'
  * @property {string} createdDate      ISO 'YYYY-MM-DD'
+ * @property {string} [context]                 M9: Markdown briefing for the next AI teammate
+ * @property {string|null} [contextTool]        M9: one of CONTEXT_TOOLS, or null
+ * @property {string|null} [contextUpdatedAt]   M9: ISO timestamp, set automatically on save
  */
 
 // The four columns of the board, in render order.
@@ -508,6 +511,22 @@ function Column({ stage, tasks, onOpen, onAdd, onHandoff }) {
   );
 }
 
+// M9 context: where the context was last used (PRD §5 contextTool).
+export const CONTEXT_TOOLS = ['Claude', 'ChatGPT', 'Cursor', 'Lovable', 'Replit', 'Other'];
+
+// M9 context: starting template for new tasks.
+const CONTEXT_TEMPLATE = `## Background
+- 
+
+## Constraints
+- 
+
+## Tried so far
+- 
+
+## Pick up
+- `;
+
 // M5 crud-modal: one modal for create and edit.
 function emptyTask(status = 'todo') {
   return {
@@ -519,7 +538,144 @@ function emptyTask(status = 'todo') {
     assignee: TEAM[0],
     dueDate: isoDate(3),
     createdDate: isoDate(0),
+    context: CONTEXT_TEMPLATE,
+    contextTool: null,
+    contextUpdatedAt: null,
   };
+}
+
+// M9 context: "2 h ago"-style relative time for the context hint.
+function timeAgo(iso, now = Date.now()) {
+  const seconds = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
+  if (seconds < 45) return 'just now';
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 7) return `${days} day${days === 1 ? '' : 's'} ago`;
+  return `on ${formatDate(iso.slice(0, 10))}`;
+}
+
+// M9 context (stretch): a tiny Markdown renderer for the live preview.
+// It builds React elements (never raw HTML), so pasted content can't inject markup.
+// Supports: # / ## / ### headings, - and 1. lists, > quotes, ``` code blocks,
+// `code`, **bold**, *italic* / _italic_, [links](https://…) and --- rules.
+const INLINE_MD = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|(_[^_\s][^_]*_)|(\[[^\]]+\]\([^)\s]+\))/g;
+
+function renderInline(text, keyBase = 'i') {
+  const out = [];
+  let last = 0;
+  let match;
+  const re = new RegExp(INLINE_MD.source, 'g'); // fresh state per call (bold recurses)
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > last) out.push(text.slice(last, match.index));
+    const token = match[0];
+    const key = `${keyBase}-${match.index}`;
+    if (match[1]) {
+      out.push(
+        <code key={key} className="rounded bg-ink-primary/5 px-1 py-0.5 font-mono text-[0.85em]">
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (match[2]) {
+      out.push(
+        <strong key={key} className="font-semibold">
+          {renderInline(token.slice(2, -2), key)}
+        </strong>
+      );
+    } else if (match[3] || match[4]) {
+      out.push(<em key={key}>{token.slice(1, -1)}</em>);
+    } else {
+      const [, label, href] = token.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
+      out.push(
+        /^https?:\/\//i.test(href) ? (
+          <a key={key} href={href} target="_blank" rel="noreferrer" className="text-brand-primary underline">
+            {label}
+          </a>
+        ) : (
+          label
+        )
+      );
+    }
+    last = match.index + token.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+function MarkdownPreview({ source }) {
+  const lines = source.replace(/\r\n/g, '\n').split('\n');
+  const blocks = [];
+  let i = 0;
+  const isBullet = (l) => /^\s*[-*+](\s+.*)?$/.test(l) && !/^\s*([-*])\1{2,}\s*$/.test(l);
+  const isNumbered = (l) => /^\s*\d+[.)]\s+/.test(l);
+  const isSpecial = (l) =>
+    /^#{1,3}\s/.test(l) || /^```/.test(l) || /^>/.test(l) || isBullet(l) || isNumbered(l) || /^\s*([-*])\1{2,}\s*$/.test(l);
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const key = `b${i}`;
+    if (!line.trim()) {
+      i++;
+    } else if (/^```/.test(line)) {
+      const code = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
+      i++; // closing fence
+      blocks.push(
+        <pre key={key} className="overflow-x-auto rounded-lg bg-ink-primary/5 p-2 font-mono text-[11px]">
+          <code>{code.join('\n')}</code>
+        </pre>
+      );
+    } else if (/^#{1,3}\s/.test(line)) {
+      const [, hashes, text] = line.match(/^(#{1,3})\s+(.*)$/) ?? [null, '#', line.replace(/^#+\s*/, '')];
+      const size = ['text-base', 'text-sm', 'text-sm'][hashes.length - 1];
+      blocks.push(
+        <p key={key} className={`font-heading font-semibold text-ink-primary ${size}`}>
+          {renderInline(text, key)}
+        </p>
+      );
+      i++;
+    } else if (/^\s*([-*])\1{2,}\s*$/.test(line)) {
+      blocks.push(<hr key={key} className="border-white" />);
+      i++;
+    } else if (isBullet(line) || isNumbered(line)) {
+      const numbered = isNumbered(line);
+      const items = [];
+      while (i < lines.length && (numbered ? isNumbered(lines[i]) : isBullet(lines[i]))) {
+        const text = lines[i].replace(numbered ? /^\s*\d+[.)]\s+/ : /^\s*[-*+]\s*/, '');
+        if (text.trim()) items.push(<li key={i}>{renderInline(text, `${key}-${i}`)}</li>);
+        i++;
+      }
+      if (items.length) {
+        blocks.push(
+          numbered ? (
+            <ol key={key} className="list-decimal space-y-0.5 pl-5">{items}</ol>
+          ) : (
+            <ul key={key} className="list-disc space-y-0.5 pl-5">{items}</ul>
+          )
+        );
+      }
+    } else if (/^>/.test(line)) {
+      const quote = [];
+      while (i < lines.length && /^>/.test(lines[i])) quote.push(lines[i++].replace(/^>\s?/, ''));
+      blocks.push(
+        <blockquote key={key} className="border-l-2 border-brand-accent/60 pl-3 text-ink-muted">
+          {renderInline(quote.join(' '), key)}
+        </blockquote>
+      );
+    } else {
+      const para = [];
+      while (i < lines.length && lines[i].trim() && !isSpecial(lines[i])) para.push(lines[i++].trim());
+      blocks.push(<p key={key}>{renderInline(para.join(' '), key)}</p>);
+    }
+  }
+
+  if (!blocks.length) {
+    return <p className="text-ink-muted">Nothing to preview yet.</p>;
+  }
+  return <div className="space-y-2">{blocks}</div>;
 }
 
 const fieldClass =
@@ -535,9 +691,27 @@ function Field({ label, children }) {
 }
 
 function TaskModal({ task, onSave, onDelete, onClose }) {
-  const [draft, setDraft] = useState(task);
+  // M9 context: tasks saved before M9 have no context fields yet.
+  const [draft, setDraft] = useState(() => ({
+    ...task,
+    context: task.context ?? '',
+    contextTool: task.contextTool ?? null,
+    contextUpdatedAt: task.contextUpdatedAt ?? null,
+  }));
   const isNew = task.id === null;
   const set = (key) => (e) => setDraft({ ...draft, [key]: e.target.value });
+
+  // M9 context: keep the "last updated … ago" hint fresh while the modal is open.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+
+  function editContext(e) {
+    setDraft({ ...draft, context: e.target.value, contextUpdatedAt: new Date().toISOString() });
+    setNow(Date.now());
+  }
 
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose();
@@ -548,7 +722,13 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
   function handleSubmit(e) {
     e.preventDefault();
     if (!draft.title.trim()) return;
-    onSave({ ...draft, title: draft.title.trim() });
+    // M9 context: the timestamp only moves when the context text really changed.
+    const contextChanged = draft.context !== (task.context ?? '');
+    onSave({
+      ...draft,
+      title: draft.title.trim(),
+      contextUpdatedAt: contextChanged ? new Date().toISOString() : task.contextUpdatedAt ?? null,
+    });
   }
 
   function handleDelete() {
@@ -560,12 +740,14 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink-primary/30 p-4 backdrop-blur-sm"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
+      {/* M9 context: wider (max-w-3xl) for the side-by-side preview; the body scrolls
+          inside so the type stripe stays pinned to the left edge. */}
       <form
         onSubmit={handleSubmit}
-        className="glass-strong relative w-full max-w-lg overflow-hidden p-6 pl-7"
+        className="glass-strong relative flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden p-6 pl-7"
       >
         <TypeStripe type={draft.type} />
-        <div className="mb-5 flex items-center gap-3">
+        <div className="mb-5 flex shrink-0 items-center gap-3">
           <h2 className="min-w-0 flex-1 font-heading text-lg font-semibold text-ink-primary">
             {isNew ? 'New task' : 'Edit task'}
           </h2>
@@ -580,7 +762,7 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
           </button>
         </div>
 
-        <div className="space-y-4">
+        <div className="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 pb-1">
           <Field label="Title">
             <input
               autoFocus
@@ -659,9 +841,70 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
           {!isNew && (
             <p className="text-xs text-ink-muted">Created {formatDate(draft.createdDate)}</p>
           )}
+
+          {/* M9 context: Markdown briefing for the next AI teammate (or future you) */}
+          <section aria-labelledby="context-label" className="border-t border-white/80 pt-4">
+            <div className="flex items-baseline justify-between gap-3">
+              <div>
+                <label
+                  id="context-label"
+                  htmlFor="context-input"
+                  className="font-heading text-sm font-semibold text-ink-primary"
+                >
+                  Context
+                </label>
+                <p className="text-xs text-ink-muted">
+                  A Markdown briefing for the next AI teammate, or future you.
+                </p>
+              </div>
+              <p
+                className="shrink-0 text-xs text-ink-muted"
+                title={draft.contextUpdatedAt ? new Date(draft.contextUpdatedAt).toLocaleString('en-GB') : undefined}
+              >
+                {draft.contextUpdatedAt
+                  ? `Last updated ${timeAgo(draft.contextUpdatedAt, now)}`
+                  : 'Not edited yet'}
+              </p>
+            </div>
+            <div className="mt-2 grid gap-3 md:grid-cols-2">
+              <textarea
+                id="context-input"
+                rows={12}
+                value={draft.context}
+                onChange={editContext}
+                placeholder={CONTEXT_TEMPLATE}
+                spellCheck
+                className={`${fieldClass} resize-y font-mono text-xs leading-relaxed`}
+              />
+              <div aria-label="Markdown preview" className="flex min-h-0 flex-col">
+                <span className="sr-only">Preview</span>
+                <div className="mt-1 h-full max-h-[18.5rem] min-h-[10rem] overflow-y-auto rounded-xl border border-dashed border-white bg-white/40 px-3 py-2 text-xs leading-relaxed text-ink-primary">
+                  <MarkdownPreview source={draft.context} />
+                </div>
+              </div>
+            </div>
+            <div className="mt-3 flex items-center gap-2">
+              <label htmlFor="context-tool" className="text-xs font-medium text-ink-muted">
+                AI tool <span className="font-normal">(optional)</span>
+              </label>
+              <select
+                id="context-tool"
+                value={draft.contextTool ?? ''}
+                onChange={(e) => setDraft({ ...draft, contextTool: e.target.value || null })}
+                className="rounded-lg border border-white/80 bg-white/80 px-2 py-1 text-xs text-ink-primary outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20"
+              >
+                <option value="">Not set</option>
+                {CONTEXT_TOOLS.map((tool) => (
+                  <option key={tool} value={tool}>
+                    {tool}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </section>
         </div>
 
-        <div className="mt-6 flex items-center justify-between">
+        <div className="mt-6 flex shrink-0 items-center justify-between">
           {!isNew ? (
             <button
               type="button"
