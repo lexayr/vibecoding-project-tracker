@@ -852,7 +852,7 @@ function TaskCard({ task, onOpen, onHandoff, onCopy, onVibe, isDragging, onDragS
 // M11 project-deliverables: the four pinned deliverable slots (PRD §5 Anchor).
 const DEFAULT_ANCHORS = [
   { id: 'presentation', label: 'Presentation', url: null },
-  { id: 'demo', label: 'Demo', url: null },
+  { id: 'demo', label: 'Demo', url: 'https://vibecoding-project-tracker-drab.vercel.app' },
   { id: 'report', label: 'Report', url: null },
   { id: 'documentation', label: 'Documentation', url: 'https://github.com/lexayr/vibecoding-project-tracker' },
 ];
@@ -1608,7 +1608,7 @@ function TaskModal({ task, onSave, onDelete, onClose, onCopy }) {
                 Due date <span className="font-normal">· time optional</span>
               </label>
               {/* M12 due time: optional; empty = end of the due day */}
-              <div className="flex gap-2">
+              <div className="grid grid-cols-[minmax(0,1fr)_7.5rem] gap-2">
                 <input
                   id="due-date"
                   type="date"
@@ -1620,7 +1620,7 @@ function TaskModal({ task, onSave, onDelete, onClose, onCopy }) {
                       dueTime: e.target.value ? draft.dueTime ?? null : null,
                     })
                   }
-                  className={`${fieldClass} min-w-0 flex-1`}
+                  className={fieldClass}
                 />
                 <input
                   type="time"
@@ -1629,7 +1629,7 @@ function TaskModal({ task, onSave, onDelete, onClose, onCopy }) {
                   value={draft.dueTime || ''}
                   disabled={!draft.dueDate}
                   onChange={(e) => setDraft({ ...draft, dueTime: e.target.value || null })}
-                  className={`${fieldClass} w-[7.5rem] shrink-0 disabled:opacity-50`}
+                  className={`${fieldClass} disabled:opacity-50`}
                 />
               </div>
             </div>
@@ -1770,6 +1770,61 @@ function TaskModal({ task, onSave, onDelete, onClose, onCopy }) {
   );
 }
 
+// Filter bar: quick chips to show only one owner's tasks or one task type.
+function FilterChip({ active, onClick, children }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+        active
+          ? 'border-brand-primary bg-brand-primary text-white shadow-sm'
+          : 'border-white/80 bg-white/60 text-ink-muted hover:bg-white hover:text-ink-primary'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function FilterBar({ owner, type, onOwner, onType, shown, total }) {
+  const filtered = owner !== 'all' || type !== 'all';
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-x-5 gap-y-2 px-1">
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Filter</span>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <FilterChip active={owner === 'all'} onClick={() => onOwner('all')}>Everyone</FilterChip>
+        {TEAM.map((name) => (
+          <FilterChip key={name} active={owner === name} onClick={() => onOwner(name)}>
+            {name === TEAM[0] ? `My tasks` : name}
+          </FilterChip>
+        ))}
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <FilterChip active={type === 'all'} onClick={() => onType('all')}>All types</FilterChip>
+        <FilterChip active={type === 'feature'} onClick={() => onType('feature')}>Features</FilterChip>
+        <FilterChip active={type === 'bug'} onClick={() => onType('bug')}>Bugs</FilterChip>
+      </div>
+      {filtered && (
+        <span className="flex items-center gap-2 text-xs text-ink-muted">
+          Showing {shown} of {total}
+          <button
+            type="button"
+            onClick={() => {
+              onOwner('all');
+              onType('all');
+            }}
+            className="font-medium text-brand-primary hover:underline"
+          >
+            Clear
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
+
 export default function App() {
   // M4 data-model: tasks live in localStorage, seeded on first load.
   const [tasks, setTasks] = useLocalStorage('vibetracker.tasks', SEED_TASKS);
@@ -1783,6 +1838,13 @@ export default function App() {
 
   // M5 crud-modal: the task currently open in the modal (null = closed).
   const [editing, setEditing] = useState(null);
+
+  // Filter bar: show only one person's tasks and/or one task type.
+  const [filterOwner, setFilterOwner] = useState('all');
+  const [filterType, setFilterType] = useState('all');
+  const matchesFilter = (task) =>
+    (filterOwner === 'all' || task.assignee === filterOwner) &&
+    (filterType === 'all' || task.type === filterType);
 
   // M7 task-owner: toast shown after a handoff ({ text, name, key, visible } or null).
   const [toast, setToast] = useState(null);
@@ -1933,12 +1995,21 @@ export default function App() {
       {/* One slim row: M12 progress on the left, M7 team pills on the right. */}
       <StatusRow tasks={tasks} />
 
+      <FilterBar
+        owner={filterOwner}
+        type={filterType}
+        onOwner={setFilterOwner}
+        onType={setFilterType}
+        shown={tasks.filter(matchesFilter).length}
+        total={tasks.length}
+      />
+
       <main className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-4">
         {STAGES.map((stage) => (
           <Column
             key={stage.id}
             stage={stage}
-            tasks={tasks.filter((task) => task.status === stage.id)}
+            tasks={tasks.filter((task) => task.status === stage.id && matchesFilter(task))}
             onOpen={setEditing}
             onAdd={(status) => setEditing(emptyTask(status))}
             onHandoff={handoffTask}

@@ -145,7 +145,7 @@ Fill in:
 
 - **Tracker name:** VibeBoard
 - **Tagline (one sentence):** Track every vibecoding task from first prompt to shipped feature.
-- **Tracker URL after deploy:** added after the Vercel deploy
+- **Tracker URL after deploy:** https://vibecoding-project-tracker-drab.vercel.app
 
 ## 12. Out of scope (do not build)
 
