@@ -34,6 +34,7 @@ import { useState, useEffect, useRef } from 'react';
  * @property {string} createdDate      ISO 'YYYY-MM-DD'
  * @property {string} [context]                 M9: Markdown briefing for the next AI teammate
  * @property {string|null} [contextTool]        M9: one of CONTEXT_TOOLS, or null
+ * @property {string|null} [vibe]               Vibe check: 'fire' | 'stuck' | 'ice', or null
  * @property {string|null} [contextUpdatedAt]   M9: ISO timestamp, set automatically on save
  */
 
@@ -161,7 +162,7 @@ function TypePill({ type, className = '' }) {
   const { Icon } = style;
   return (
     <span
-      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full py-0.5 pl-1.5 pr-2 text-[11px] font-semibold ${style.pill} ${className}`}
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full py-0.5 pl-1.5 pr-2 text-xs font-semibold ${style.pill} ${className}`}
     >
       <Icon className={`h-3 w-3 ${style.icon}`} />
       {style.label}
@@ -245,7 +246,8 @@ const MEMBER_AVATAR = {
 
 const AVATAR_SIZE = {
   sm: 'h-6 w-6 text-[10px]',
-  card: 'h-7 w-7 text-[11px]', // 28px, on task cards
+  xs: 'h-5 w-5 text-[9px] ring-1', // 20px, team pills
+  card: 'h-6 w-6 text-[10px]', // 24px, on task cards
   md: 'h-8 w-8 text-xs',
   lg: 'h-10 w-10 text-sm',
 };
@@ -277,7 +279,7 @@ function HandoffSelect({ task, onHandoff }) {
       onMouseDown={stop}
       onKeyDown={stop}
       onChange={(e) => e.target.value && onHandoff(task, e.target.value)}
-      className="min-w-0 cursor-pointer appearance-none truncate whitespace-nowrap rounded-lg border border-white/80 bg-white/70 py-0.5 pl-2 pr-5 text-[11px] font-medium text-brand-primary opacity-0 shadow-sm outline-none transition duration-200 hover:bg-white focus:opacity-100 focus:ring-2 focus:ring-brand-primary/30 group-hover:opacity-100 group-focus-within:opacity-100"
+      className="min-w-0 cursor-pointer appearance-none truncate whitespace-nowrap rounded-lg border border-white/80 bg-white/70 py-0.5 pl-2 pr-5 text-xs font-medium text-brand-primary opacity-0 shadow-sm outline-none transition duration-200 hover:bg-white focus:opacity-100 focus:ring-2 focus:ring-brand-primary/30 group-hover:opacity-100 group-focus-within:opacity-100"
       style={{
         backgroundImage:
           "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234A6CF7' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
@@ -426,16 +428,16 @@ function CopyContextButton({ task, onCopy }) {
         if (await onCopy(task)) setCopied(true);
       }}
       onKeyDown={(e) => e.stopPropagation()}
-      className="-ml-1.5 flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-1 text-xs font-medium text-ink-primary/75 outline-none transition hover:bg-white/70 hover:text-brand-primary focus-visible:ring-2 focus-visible:ring-brand-primary/30"
+      className="-ml-1.5 flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs font-medium text-ink-primary/70 outline-none transition hover:bg-white/70 hover:text-brand-primary focus-visible:ring-2 focus-visible:ring-brand-primary/30"
     >
       {copied ? (
         <>
-          <CheckIcon className="h-3.5 w-3.5 text-due-safe" />
+          <CheckIcon className="h-3 w-3 text-due-safe" />
           Copied
         </>
       ) : (
         <>
-          <CopyIcon className="h-3.5 w-3.5" />
+          <CopyIcon className="h-3 w-3" />
           Copy Context
         </>
       )}
@@ -538,9 +540,114 @@ function burstConfetti(x, y, { count = 70, duration = 1000 } = {}) {
 const DRAG_TYPE = 'application/x-vibeboard-task';
 
 // Controls on a card that must never start a drag (the title button is fine to drag from).
-const NO_DRAG_SELECTOR = 'select, input, textarea, a, button:not([data-card-title])';
+const NO_DRAG_SELECTOR = 'select, input, textarea, a, button:not([data-card-title]), [data-no-drag]';
 
-function TaskCard({ task, onOpen, onHandoff, onCopy, isDragging, onDragStart, onDragEnd }) {
+// Vibe check: optional mood per task.
+const VIBES = [
+  { id: 'fire', emoji: '🔥', label: 'On fire' },
+  { id: 'stuck', emoji: '😵‍💫', label: 'Stuck' },
+  { id: 'ice', emoji: '🧊', label: 'On ice' },
+];
+const vibeOf = (id) => VIBES.find((v) => v.id === id) ?? null;
+
+function SmileIcon({ className = '' }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+      <line x1="9" x2="9.01" y1="9" y2="9" />
+      <line x1="15" x2="15.01" y1="9" y2="9" />
+    </svg>
+  );
+}
+
+// Vibe check: the emoji spot on a card. Empty = faded smiley; click opens a tiny picker.
+// Lives inside a clickable, draggable card, so it never opens the modal or starts a drag.
+function VibePicker({ task, onVibe }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  const current = vibeOf(task.vibe);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e) => {
+      if (!ref.current?.contains(e.target)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [open]);
+  const stop = (e) => e.stopPropagation();
+  const pick = (id) => {
+    onVibe(task, id);
+    setOpen(false);
+  };
+  return (
+    <div
+      ref={ref}
+      data-no-drag
+      className="relative"
+      onClick={stop}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape') setOpen(false);
+      }}
+    >
+      <button
+        type="button"
+        aria-haspopup="true"
+        aria-expanded={open}
+        aria-label={current ? `Vibe: ${current.label}. Change vibe` : `Set a vibe for "${task.title}"`}
+        title={current ? current.label : 'Set a vibe'}
+        onClick={() => setOpen((o) => !o)}
+        className={`flex h-7 w-7 items-center justify-center rounded-full text-base leading-none outline-none transition hover:bg-white/80 focus-visible:ring-2 focus-visible:ring-brand-primary/30 ${
+          open ? 'bg-white/80' : ''
+        }`}
+      >
+        {current ? (
+          <span aria-hidden="true">{current.emoji}</span>
+        ) : (
+          <SmileIcon className="h-4 w-4 text-ink-muted/50" />
+        )}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          aria-label="Vibe check"
+          className="absolute right-0 top-full z-20 mt-1 flex animate-fade-in items-center gap-0.5 rounded-xl border border-white/90 bg-white/95 p-1 shadow-lg"
+        >
+          {VIBES.map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={task.vibe === v.id}
+              title={v.label}
+              aria-label={v.label}
+              autoFocus={task.vibe ? task.vibe === v.id : v.id === 'fire'}
+              onClick={() => pick(task.vibe === v.id ? null : v.id)}
+              className={`flex h-8 w-8 items-center justify-center rounded-lg text-lg leading-none outline-none transition hover:bg-brand-primary/10 focus-visible:ring-2 focus-visible:ring-brand-primary/30 ${
+                task.vibe === v.id ? 'bg-brand-primary/15' : ''
+              }`}
+            >
+              {v.emoji}
+            </button>
+          ))}
+          {current && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => pick(null)}
+              className="ml-0.5 rounded-lg px-2 py-1 text-xs font-medium text-ink-muted outline-none hover:bg-white hover:text-ink-primary focus-visible:ring-2 focus-visible:ring-brand-primary/30"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TaskCard({ task, onOpen, onHandoff, onCopy, onVibe, isDragging, onDragStart, onDragEnd }) {
   const due = dueInfo(task);
   const dueStyle = DUE_STYLE[due.state];
   // Set on pointer down: did the gesture start on a button / select inside the card?
@@ -567,37 +674,41 @@ function TaskCard({ task, onOpen, onHandoff, onCopy, isDragging, onDragStart, on
       }}
       onDragEnd={onDragEnd}
       onClick={() => onOpen(task)}
-      className={`glass group relative cursor-pointer overflow-hidden p-5 pl-6 text-left transition focus-within:ring-2 focus-within:ring-brand-primary/30 ${
+      className={`glass group relative cursor-pointer p-5 text-left transition focus-within:ring-2 focus-within:ring-brand-primary/30 ${
         isDragging
           ? 'rotate-2 scale-[0.98] opacity-50 shadow-none'
           : 'hover:-translate-y-0.5 hover:bg-white/70'
       }`}
     >
-      {/* M8 due-tint: overdue only, a faint red wash over the white glass */}
-      {dueStyle.tint && (
-        <span aria-hidden="true" className={`pointer-events-none absolute inset-0 ${dueStyle.tint}`} />
-      )}
-      <TypeStripe type={task.type} />
-      {/* Title takes the remaining width and wraps before it reaches the
-          M6 tag-style type pill in the top-right corner. */}
-      <div className="relative flex items-start gap-3">
-        <h3 className="min-w-0 flex-1 text-sm font-medium leading-snug text-ink-primary">
-          <button
-            type="button"
-            data-card-title
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpen(task);
-            }}
-            className="block w-full cursor-pointer break-words text-left outline-none"
-          >
-            {task.title}
-          </button>
-        </h3>
-        <TypePill type={task.type} className="shrink-0" />
+      {/* Decorations clipped to the card's rounded corners; the card itself is not
+          overflow-hidden so the vibe picker can open past its edge. */}
+      <span aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
+        {/* M8 due-tint: overdue only, a faint red wash over the white glass */}
+        {dueStyle.tint && <span className={`absolute inset-0 ${dueStyle.tint}`} />}
+        <TypeStripe type={task.type} />
+      </span>
+      {/* Row 1: M6 type pill (left) + vibe check (right) */}
+      <div className="relative -my-1 flex items-center justify-between gap-3">
+        <TypePill type={task.type} />
+        <VibePicker task={task} onVibe={onVibe} />
       </div>
+      {/* Row 2: title */}
+      <h3 className="relative mt-3 break-words font-heading text-[15px] font-semibold leading-snug text-ink-primary">
+        <button
+          type="button"
+          data-card-title
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpen(task);
+          }}
+          className="block w-full cursor-pointer break-words text-left outline-none"
+        >
+          {task.title}
+        </button>
+      </h3>
+      {/* Row 3: description, max 2 lines */}
       {task.description && (
-        <p className="relative mt-1.5 line-clamp-2 break-words text-xs leading-relaxed text-ink-muted">
+        <p className="relative mt-2 line-clamp-2 break-words text-[13px] leading-snug text-ink-muted">
           {task.description}
         </p>
       )}
@@ -605,13 +716,13 @@ function TaskCard({ task, onOpen, onHandoff, onCopy, isDragging, onDragStart, on
       <div className="relative mt-5 flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <Avatar name={task.assignee} size="card" />
-          <p className="truncate text-sm text-ink-primary">{task.assignee}</p>
+          <p className="truncate text-xs text-ink-primary">{task.assignee}</p>
         </div>
         <div className="flex shrink-0 items-center">
           {/* M8 due-tint: due chip (label, not just color) */}
           <span
             title={due.title}
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${dueStyle.chip}`}
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${dueStyle.chip}`}
           >
             <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dueStyle.dot}`} />
             {due.label}
@@ -619,12 +730,22 @@ function TaskCard({ task, onOpen, onHandoff, onCopy, isDragging, onDragStart, on
           </span>
         </div>
       </div>
-      {/* Bottom row (thin divider above): M10 "Copy Context" is always visible;
-          the M7 "Hand off to…" select fades in on hover / keyboard focus. The row is
-          always there for the copy button, so the select adds no extra height. */}
-      <div className="relative -mb-2 mt-3 flex items-center justify-between gap-2 border-t border-ink-primary/[0.07] pt-1.5">
+      {/* Footer, divided off across the full card width: M10 "Copy Context" on the left,
+          M9 context age on the right. On hover / keyboard focus the M7 "Hand off to…"
+          select fades in over the context age, so it takes no extra space. */}
+      <div className="relative -mx-5 -mb-2 mt-4 flex items-center justify-between gap-2 border-t border-white/80 px-5 pt-3">
         <CopyContextButton task={task} onCopy={onCopy} />
-        <HandoffSelect task={task} onHandoff={onHandoff} />
+        <div className="relative flex min-w-0 items-center justify-end">
+          <span
+            title={task.contextUpdatedAt ? `Context last updated ${timeAgo(task.contextUpdatedAt)}` : undefined}
+            className="truncate whitespace-nowrap text-xs text-ink-muted transition-opacity duration-200 group-focus-within:opacity-0 group-hover:opacity-0"
+          >
+            {contextAge(task)}
+          </span>
+          <div className="absolute inset-y-0 right-0 flex items-center">
+            <HandoffSelect task={task} onHandoff={onHandoff} />
+          </div>
+        </div>
       </div>
     </article>
   );
@@ -719,7 +840,7 @@ function AnchorBoard({ anchors, onChange }) {
       <div className="mb-2 flex items-baseline justify-between px-1">
         <h2
           id="deliverables-heading"
-          className="font-heading text-xs font-semibold uppercase tracking-wider text-ink-muted"
+          className="font-heading text-[11px] font-semibold uppercase tracking-wider text-ink-muted"
         >
           Project deliverables
         </h2>
@@ -755,26 +876,22 @@ function progressStats(tasks) {
   return { total, done, open: total - done, dueToday, overdue, percent: total ? Math.round((done / total) * 100) : 0 };
 }
 
-// M12 progress overview: ring + "75% shipped" + open / due today / overdue.
-function ProgressWidget({ tasks }) {
+// M12 progress overview, compact: 28px ring + "75% shipped" + open / due today / overdue.
+function ProgressSummary({ tasks }) {
   const stats = progressStats(tasks);
-  const radius = 15;
+  const radius = 11;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - stats.percent / 100);
   return (
-    <div
-      role="group"
-      aria-label="Progress"
-      className="glass flex items-center gap-3 rounded-2xl py-1.5 pl-1.5 pr-4"
-    >
-      <svg viewBox="0 0 40 40" className="h-10 w-10 shrink-0 -rotate-90" aria-hidden="true">
-        <circle cx="20" cy="20" r={radius} fill="none" strokeWidth="4" className="stroke-brand-primary/15" />
+    <div role="group" aria-label="Progress" className="flex min-w-0 items-center gap-3">
+      <svg viewBox="0 0 28 28" className="h-7 w-7 shrink-0 -rotate-90" aria-hidden="true">
+        <circle cx="14" cy="14" r={radius} fill="none" strokeWidth="3.5" className="stroke-brand-primary/15" />
         <circle
-          cx="20"
-          cy="20"
+          cx="14"
+          cy="14"
           r={radius}
           fill="none"
-          strokeWidth="4"
+          strokeWidth="3.5"
           strokeLinecap="round"
           strokeDasharray={circumference}
           className="stroke-brand-primary"
@@ -785,24 +902,22 @@ function ProgressWidget({ tasks }) {
           }}
         />
       </svg>
-      <div className="leading-tight">
-        <p className="font-heading text-sm font-semibold text-ink-primary">{stats.percent}% shipped</p>
-        <p className="text-[11px] text-ink-muted">
-          {stats.total ? `${stats.done} of ${stats.total} tasks done` : 'No tasks yet'}
-        </p>
-      </div>
-      <span aria-hidden="true" className="hidden h-8 w-px bg-ink-primary/10 lg:block" />
-      <dl className="hidden items-center gap-4 lg:flex">
+      <p
+        className="whitespace-nowrap font-heading text-sm font-semibold text-ink-primary"
+        title={stats.total ? `${stats.done} of ${stats.total} tasks done` : 'No tasks yet'}
+      >
+        {stats.percent}% shipped
+      </p>
+      <span aria-hidden="true" className="h-4 w-px shrink-0 bg-ink-primary/10" />
+      <dl className="flex items-center gap-3 whitespace-nowrap text-xs">
         {[
           ['open', stats.open, false],
           ['due today', stats.dueToday, false],
           ['overdue', stats.overdue, stats.overdue > 0],
         ].map(([label, value, alarm]) => (
-          <div key={label} className="flex flex-col-reverse leading-tight">
-            <dt className={`text-[11px] ${alarm ? 'font-medium text-due-overdue' : 'text-ink-muted'}`}>{label}</dt>
-            <dd className={`font-heading text-sm font-semibold ${alarm ? 'text-due-overdue' : 'text-ink-primary'}`}>
-              {value}
-            </dd>
+          <div key={label} className="flex items-baseline gap-1">
+            <dd className={`font-semibold ${alarm ? 'text-due-overdue' : 'text-ink-primary'}`}>{value}</dd>
+            <dt className={alarm ? 'font-medium text-due-overdue' : 'text-ink-muted'}>{label}</dt>
           </div>
         ))}
       </dl>
@@ -810,36 +925,58 @@ function ProgressWidget({ tasks }) {
   );
 }
 
-// M7 task-owner (optional): who is driving what right now.
-function TeamStrip({ tasks }) {
+// M7 task-owner: one small pill per team member; hover / focus shows "Driving <task>".
+function TeamPill({ name, tasks }) {
+  const open = tasks.filter((t) => t.assignee === name && t.status !== 'done');
+  const driving = open.find((t) => t.status === 'in-progress') ?? open[0];
+  // Vibe check: most common vibe across this member's open tasks (ties: VIBES order).
+  const counts = VIBES.map((v) => [v, open.filter((t) => t.vibe === v.id).length]);
+  const topVibe = counts.reduce((best, cur) => (cur[1] > best[1] ? cur : best), [null, 0])[0];
+  const tip =
+    (driving ? `Driving ${driving.title}` : 'Free to pick up something new.') +
+    (topVibe ? ` · Mostly ${topVibe.label.toLowerCase()}` : '');
+  const tipId = `team-tip-${name.replace(/\W+/g, '-')}`;
   return (
-    <section aria-label="Team" className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-3">
-      {TEAM.map((name) => {
-        const open = tasks.filter((t) => t.assignee === name && t.status !== 'done');
-        const driving = open.find((t) => t.status === 'in-progress') ?? open[0];
-        return (
-          <div key={name} className="glass flex items-center gap-3 px-4 py-3">
-            <Avatar name={name} size="lg" />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <p className="truncate font-heading text-sm font-semibold text-ink-primary">{name}</p>
-                <span className="shrink-0 rounded-full bg-white/80 px-2 py-0.5 text-xs font-medium text-ink-muted">
-                  {open.length} open
-                </span>
-              </div>
-              <p className="mt-0.5 truncate text-xs text-ink-muted">
-                {driving ? (
-                  <>
-                    Driving <span className="font-medium text-ink-primary">{driving.title}</span>
-                  </>
-                ) : (
-                  'Free to pick up something new.'
-                )}
-              </p>
-            </div>
-          </div>
-        );
-      })}
+    <div className="group/pill relative">
+      <div
+        tabIndex={0}
+        aria-describedby={tipId}
+        className="flex items-center gap-1.5 rounded-full border border-white/80 bg-white/60 py-0.5 pl-0.5 pr-2 outline-none transition hover:bg-white/90 focus-visible:ring-2 focus-visible:ring-brand-primary/30"
+      >
+        <Avatar name={name} size="xs" />
+        <span className="whitespace-nowrap text-xs font-medium text-ink-primary">{name}</span>
+        <span className="text-xs text-ink-muted">{open.length}</span>
+        <span className="sr-only">open</span>
+        {topVibe && (
+          <span role="img" aria-label={`mostly ${topVibe.label}`} className="text-xs leading-none">
+            {topVibe.emoji}
+          </span>
+        )}
+      </div>
+      <div
+        id={tipId}
+        role="tooltip"
+        className="pointer-events-none absolute right-0 top-full z-30 mt-2 w-max max-w-[16rem] rounded-xl bg-ink-primary px-3 py-1.5 text-xs text-white opacity-0 shadow-lg transition-opacity duration-150 group-focus-within/pill:opacity-100 group-hover/pill:opacity-100"
+      >
+        {tip}
+      </div>
+    </div>
+  );
+}
+
+// Slim glass row under the deliverables: progress left, team pills right.
+function StatusRow({ tasks }) {
+  return (
+    <section
+      aria-label="Progress and team"
+      className="glass mb-5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-2xl px-3 py-2"
+    >
+      <ProgressSummary tasks={tasks} />
+      <div aria-label="Team" role="group" className="flex flex-wrap items-center gap-2">
+        {TEAM.map((name) => (
+          <TeamPill key={name} name={name} tasks={tasks} />
+        ))}
+      </div>
     </section>
   );
 }
@@ -873,7 +1010,7 @@ function Toast({ toast, atTop = false }) {
   );
 }
 
-function Column({ stage, tasks, onOpen, onAdd, onHandoff, onCopy, drag }) {
+function Column({ stage, tasks, onOpen, onAdd, onHandoff, onCopy, onVibe, drag }) {
   // M12 drag and drop: highlight only when a card from another column hovers here.
   const isTarget = drag.overColumn === stage.id && drag.task && drag.task.status !== stage.id;
   return (
@@ -894,7 +1031,7 @@ function Column({ stage, tasks, onOpen, onAdd, onHandoff, onCopy, drag }) {
         const id = e.dataTransfer.getData(DRAG_TYPE) || drag.task?.id;
         if (id) drag.onDrop(id, stage.id);
       }}
-      className={`glass flex min-h-[24rem] flex-col gap-3 p-3 transition-colors duration-150 ${
+      className={`glass flex min-h-[24rem] flex-col gap-4 p-3 transition-colors duration-150 ${
         isTarget
           ? 'bg-brand-primary/10 outline-dashed outline-2 -outline-offset-4 outline-brand-primary/50'
           : 'bg-white/35'
@@ -903,7 +1040,7 @@ function Column({ stage, tasks, onOpen, onAdd, onHandoff, onCopy, drag }) {
       <header className="flex items-center justify-between px-2 pt-1">
         <div className="flex items-center gap-2">
           <span className={`h-2.5 w-2.5 rounded-full ${STAGE_DOT[stage.id]}`} />
-          <h2 className="font-heading text-sm font-semibold text-ink-primary">{stage.label}</h2>
+          <h2 className="font-heading text-[15px] font-semibold text-ink-primary">{stage.label}</h2>
           <span className="rounded-full bg-white/80 px-2 py-0.5 text-xs font-medium text-ink-muted">
             {tasks.length}
           </span>
@@ -928,6 +1065,7 @@ function Column({ stage, tasks, onOpen, onAdd, onHandoff, onCopy, drag }) {
             onOpen={onOpen}
             onHandoff={onHandoff}
             onCopy={onCopy}
+            onVibe={onVibe}
             isDragging={drag.task?.id === task.id}
             onDragStart={drag.start}
             onDragEnd={drag.end}
@@ -968,11 +1106,25 @@ function emptyTask(status = 'todo') {
     createdDate: isoDate(0),
     context: CONTEXT_TEMPLATE,
     contextTool: null,
+    vibe: null,
     contextUpdatedAt: null,
   };
 }
 
 // M9 context: "2 h ago"-style relative time for the context hint.
+// Card footer: compact context age, e.g. "Context 2h ago" or "No context yet".
+function contextAge(task, now = Date.now()) {
+  if (!task.contextUpdatedAt || !cleanContext(task.context ?? '')) return 'No context yet';
+  const minutes = Math.max(0, Math.floor((now - new Date(task.contextUpdatedAt).getTime()) / 60_000));
+  if (minutes < 1) return 'Context just now';
+  if (minutes < 60) return `Context ${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `Context ${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `Context ${days}d ago`;
+  return `Context ${formatDate(task.contextUpdatedAt.slice(0, 10))}`;
+}
+
 function timeAgo(iso, now = Date.now()) {
   const seconds = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
   if (seconds < 45) return 'just now';
@@ -1033,6 +1185,8 @@ function buildContextMarkdown(task) {
     `- **Owner:** ${task.assignee}`,
     `- **Due:** ${dueInfo(task).title.replace(/^Due /, '')}`, // "tomorrow · 11 Dec"
   ];
+  const vibe = vibeOf(task.vibe);
+  if (vibe) lines.push(`- **Vibe:** ${vibe.emoji} ${vibe.label}`);
   if (task.description?.trim()) {
     lines.push('', '## Description', '', task.description.trim());
   }
@@ -1382,6 +1536,34 @@ function TaskModal({ task, onSave, onDelete, onClose, onCopy }) {
               </div>
             </div>
           </div>
+          {/* Vibe check: optional mood */}
+          <div>
+            <span id="vibe-label" className="block text-xs font-medium text-ink-muted">
+              Vibe <span className="font-normal">· optional</span>
+            </span>
+            <div role="radiogroup" aria-labelledby="vibe-label" className="mt-1 flex flex-wrap gap-2">
+              {[{ id: null, emoji: '', label: 'No vibe' }, ...VIBES].map((v) => {
+                const active = (draft.vibe ?? null) === v.id;
+                return (
+                  <button
+                    key={v.id ?? 'none'}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setDraft({ ...draft, vibe: v.id })}
+                    className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${
+                      active
+                        ? 'border-brand-primary/40 bg-brand-primary/10 text-ink-primary'
+                        : 'border-white/80 bg-white/80 text-ink-muted hover:text-ink-primary'
+                    }`}
+                  >
+                    {v.emoji && <span aria-hidden="true">{v.emoji}</span>}
+                    {v.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           {!isNew && (
             <p className="text-xs text-ink-muted">Created {formatDate(draft.createdDate)}</p>
           )}
@@ -1542,6 +1724,11 @@ export default function App() {
     return ok;
   }
 
+  // Vibe check: set or clear a task's mood straight from the card.
+  function setVibe(task, vibe) {
+    setTasks(tasks.map((t) => (t.id === task.id ? { ...t, vibe } : t)));
+  }
+
   function handoffTask(task, name) {
     if (name === task.assignee) return;
     setTasks(tasks.map((t) => (t.id === task.id ? { ...t, assignee: name } : t)));
@@ -1622,18 +1809,17 @@ export default function App() {
 
   return (
     <div className="min-h-screen px-8 py-8">
-      <header className="mb-8 flex items-center justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-6">
+      <header className="mb-6 flex items-center justify-between gap-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <img src="/vibeboard-logo.svg" alt="" width="36" height="36" className="h-9 w-9 shrink-0" />
           <div className="min-w-0">
-            <h1 className="font-heading text-2xl font-bold text-brand-primary">
+            <h1 className="font-heading text-xl font-semibold leading-tight text-brand-primary">
               VibeBoard<span className="text-brand-accent">.</span>
             </h1>
-            <p className="mt-0.5 text-sm text-ink-muted">
+            <p className="truncate text-[13px] text-ink-muted">
               Track every vibecoding task from first prompt to shipped feature.
             </p>
           </div>
-          {/* M12 progress overview */}
-          <ProgressWidget tasks={tasks} />
         </div>
         <button
           type="button"
@@ -1646,7 +1832,8 @@ export default function App() {
 
       <AnchorBoard anchors={anchors} onChange={updateAnchor} />
 
-      <TeamStrip tasks={tasks} />
+      {/* One slim row: M12 progress on the left, M7 team pills on the right. */}
+      <StatusRow tasks={tasks} />
 
       <main className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-4">
         {STAGES.map((stage) => (
@@ -1658,6 +1845,7 @@ export default function App() {
             onAdd={(status) => setEditing(emptyTask(status))}
             onHandoff={handoffTask}
             onCopy={copyContext}
+            onVibe={setVibe}
             drag={drag}
           />
         ))}
