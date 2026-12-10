@@ -22,10 +22,12 @@ body {
 @layer components {
   /* Glass panel for columns and cards */
   .glass {
-    @apply rounded-2xl border border-white/70 bg-white/55 shadow-glass backdrop-blur-lg;
+    @apply rounded-2xl border border-white/70 bg-white/55 backdrop-blur-lg;
+    box-shadow: 0 8px 32px rgba(74, 108, 247, 0.10);
   }
   /* Stronger glass for modals */
   .glass-strong {
-    @apply rounded-3xl border border-white/80 bg-white/75 shadow-glass backdrop-blur-xl;
+    @apply rounded-3xl border border-white/80 bg-white/75 backdrop-blur-xl;
+    box-shadow: 0 8px 32px rgba(74, 108, 247, 0.10);
   }
 }
