@@ -118,29 +118,40 @@ const TYPE_STYLE = {
   feature: {
     label: 'Feature',
     Icon: SparklesIcon,
-    badge: 'bg-type-feature/15 text-type-feature',
+    stripe: 'bg-type-feature',
+    pill: 'bg-type-feature/15 text-ink-primary', // navy label on a light tint: ~13:1
+    icon: 'text-type-feature',
     selected: 'border-type-feature bg-type-feature/10 text-type-feature ring-2 ring-type-feature/20',
   },
   bug: {
     label: 'Bug',
     Icon: BugIcon,
-    badge: 'bg-type-bug/15 text-type-bug',
+    stripe: 'bg-type-bug',
+    pill: 'bg-type-bug/15 text-ink-primary', // navy label on a light tint: ~13:1
+    icon: 'text-type-bug',
     selected: 'border-type-bug bg-type-bug/10 text-type-bug ring-2 ring-type-bug/20',
   },
 };
 
-function TypeBadge({ type, className = '' }) {
+// M6 tag-style: type pill (icon + label), used on the card and in the modal header.
+function TypePill({ type, className = '' }) {
   const style = TYPE_STYLE[type] ?? TYPE_STYLE.feature;
   const { Icon } = style;
   return (
     <span
-      title={style.label}
-      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${style.badge} ${className}`}
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full py-0.5 pl-1.5 pr-2 text-[11px] font-semibold ${style.pill} ${className}`}
     >
-      <Icon className="h-3.5 w-3.5" />
-      <span className="sr-only">{style.label}</span>
+      <Icon className={`h-3 w-3 ${style.icon}`} />
+      {style.label}
     </span>
   );
+}
+
+// M6 tag-style: thin type stripe on the left edge. The parent needs
+// `relative overflow-hidden` so the stripe is clipped to its rounded corners.
+function TypeStripe({ type }) {
+  const style = TYPE_STYLE[type] ?? TYPE_STYLE.feature;
+  return <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1 ${style.stripe}`} />;
 }
 
 // Offset a date by n days and return 'YYYY-MM-DD'.
@@ -212,6 +223,7 @@ const MEMBER_AVATAR = {
 
 const AVATAR_SIZE = {
   sm: 'h-6 w-6 text-[10px]',
+  card: 'h-7 w-7 text-[11px]', // 28px, on task cards
   md: 'h-8 w-8 text-xs',
   lg: 'h-10 w-10 text-sm',
 };
@@ -355,37 +367,42 @@ function TaskCard({ task, onOpen, onHandoff }) {
     // (The card is no longer role="button" because it now contains the handoff select.)
     <article
       onClick={() => onOpen(task)}
-      className="glass group relative cursor-pointer overflow-hidden p-4 text-left transition focus-within:ring-2 focus-within:ring-brand-primary/30 hover:-translate-y-0.5 hover:bg-white/70"
+      className="glass group relative cursor-pointer overflow-hidden p-5 pl-6 text-left transition focus-within:ring-2 focus-within:ring-brand-primary/30 hover:-translate-y-0.5 hover:bg-white/70"
     >
       {/* M8 due-tint: overdue only, a faint red wash over the white glass */}
       {dueStyle.tint && (
         <span aria-hidden="true" className={`pointer-events-none absolute inset-0 ${dueStyle.tint}`} />
       )}
-      <div className="relative flex items-start justify-between gap-3">
-        <h3 className="pt-1 text-sm font-medium text-ink-primary">
+      <TypeStripe type={task.type} />
+      {/* Title takes the remaining width and wraps before it reaches the
+          M6 tag-style type pill in the top-right corner. */}
+      <div className="relative flex items-start gap-3">
+        <h3 className="min-w-0 flex-1 text-sm font-medium leading-snug text-ink-primary">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onOpen(task);
             }}
-            className="text-left outline-none"
+            className="block w-full break-words text-left outline-none"
           >
             {task.title}
           </button>
         </h3>
-        <TypeBadge type={task.type} className="-mr-1 -mt-1" />
+        <TypePill type={task.type} className="shrink-0" />
       </div>
       {task.description && (
-        <p className="relative mt-1 line-clamp-2 text-xs text-ink-muted">{task.description}</p>
+        <p className="relative mt-1.5 line-clamp-2 break-words text-xs leading-relaxed text-ink-muted">
+          {task.description}
+        </p>
       )}
       {/* Footer: avatar · name · due chip on one centered line.
           M7 task-owner: on hover / keyboard focus the "Hand off to…" select takes the
           chip's place (absolutely positioned, so it never reserves space). */}
-      <div className="relative mt-4 flex items-center justify-between gap-2">
+      <div className="relative mt-5 flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          <Avatar name={task.assignee} size="md" />
-          <p className="truncate text-xs font-semibold text-ink-primary">{task.assignee}</p>
+          <Avatar name={task.assignee} size="card" />
+          <p className="truncate text-sm text-ink-primary">{task.assignee}</p>
         </div>
         <div className="relative flex shrink-0 items-center">
           {/* M8 due-tint: due chip (label, not just color) */}
@@ -543,14 +560,16 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink-primary/30 p-4 backdrop-blur-sm"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <form onSubmit={handleSubmit} className="glass-strong w-full max-w-lg p-6">
-        <div className="mb-5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <TypeBadge type={draft.type} />
-            <h2 className="font-heading text-lg font-semibold text-ink-primary">
-              {isNew ? 'New task' : 'Edit task'}
-            </h2>
-          </div>
+      <form
+        onSubmit={handleSubmit}
+        className="glass-strong relative w-full max-w-lg overflow-hidden p-6 pl-7"
+      >
+        <TypeStripe type={draft.type} />
+        <div className="mb-5 flex items-center gap-3">
+          <h2 className="min-w-0 flex-1 font-heading text-lg font-semibold text-ink-primary">
+            {isNew ? 'New task' : 'Edit task'}
+          </h2>
+          <TypePill type={draft.type} className="shrink-0" />
           <button
             type="button"
             onClick={onClose}
@@ -734,19 +753,19 @@ export default function App() {
 
   return (
     <div className="min-h-screen px-8 py-8">
-      <header className="mb-8 flex items-end justify-between">
+      <header className="mb-8 flex items-center justify-between gap-4">
         <div>
-          <h1 className="font-heading text-3xl font-bold text-brand-primary">
+          <h1 className="font-heading text-2xl font-bold text-brand-primary">
             VibeBoard<span className="text-brand-accent">.</span>
           </h1>
-          <p className="mt-1 text-sm text-ink-muted">
+          <p className="mt-0.5 text-sm text-ink-muted">
             Track every vibecoding task from first prompt to shipped feature.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setEditing(emptyTask())}
-          className="rounded-xl bg-brand-primary px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-brand-primary/25 transition hover:bg-brand-primary/90"
+          className="shrink-0 rounded-xl bg-brand-primary px-4 py-2 text-sm font-semibold text-white shadow-md shadow-brand-primary/25 transition hover:bg-brand-primary/90"
         >
           + New task
         </button>
