@@ -97,6 +97,24 @@ function SparklesIcon({ className = '' }) {
   );
 }
 
+// M10 copy-context: Lucide "copy" and "check".
+function CopyIcon({ className = '' }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+    </svg>
+  );
+}
+
+function CheckIcon({ className = '' }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
 function BugIcon({ className = '' }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
@@ -362,7 +380,42 @@ function dueInfo(task) {
   return { state: 'safe', label: dateText, title: `Due ${dateText} · in ${daysLeft} days` };
 }
 
-function TaskCard({ task, onOpen, onHandoff }) {
+// M10 copy-context: always-visible ghost button ("Copy Context") for the card's bottom row.
+// After a successful copy it shows a check and "Copied" for a moment.
+function CopyContextButton({ task, onCopy }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const id = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(id);
+  }, [copied]);
+  return (
+    <button
+      type="button"
+      aria-label={copied ? 'Context copied' : `Copy Context for "${task.title}"`}
+      onClick={async (e) => {
+        e.stopPropagation();
+        if (await onCopy(task)) setCopied(true);
+      }}
+      onKeyDown={(e) => e.stopPropagation()}
+      className="-ml-1.5 flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-medium text-ink-primary/75 outline-none transition hover:bg-white/70 hover:text-brand-primary focus-visible:ring-2 focus-visible:ring-brand-primary/30"
+    >
+      {copied ? (
+        <>
+          <CheckIcon className="h-3.5 w-3.5 text-due-safe" />
+          Copied
+        </>
+      ) : (
+        <>
+          <CopyIcon className="h-3.5 w-3.5" />
+          Copy Context
+        </>
+      )}
+    </button>
+  );
+}
+
+function TaskCard({ task, onOpen, onHandoff, onCopy }) {
   const due = dueInfo(task);
   const dueStyle = DUE_STYLE[due.state];
   return (
@@ -399,28 +452,30 @@ function TaskCard({ task, onOpen, onHandoff }) {
           {task.description}
         </p>
       )}
-      {/* Footer: avatar · name · due chip on one centered line.
-          M7 task-owner: on hover / keyboard focus the "Hand off to…" select takes the
-          chip's place (absolutely positioned, so it never reserves space). */}
+      {/* Footer: avatar · name · due chip on one centered line, always visible. */}
       <div className="relative mt-5 flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <Avatar name={task.assignee} size="card" />
           <p className="truncate text-sm text-ink-primary">{task.assignee}</p>
         </div>
-        <div className="relative flex shrink-0 items-center">
+        <div className="flex shrink-0 items-center">
           {/* M8 due-tint: due chip (label, not just color) */}
           <span
             title={due.title}
-            className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold transition-opacity duration-200 group-focus-within:opacity-0 group-hover:opacity-0 ${dueStyle.chip}`}
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${dueStyle.chip}`}
           >
             <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dueStyle.dot}`} />
             {due.label}
             <span className="sr-only"> ({due.title})</span>
           </span>
-          <div className="absolute right-0 top-1/2 flex -translate-y-1/2">
-            <HandoffSelect task={task} onHandoff={onHandoff} />
-          </div>
         </div>
+      </div>
+      {/* Bottom row (thin divider above): M10 "Copy Context" is always visible;
+          the M7 "Hand off to…" select fades in on hover / keyboard focus. The row is
+          always there for the copy button, so the select adds no extra height. */}
+      <div className="relative -mb-2 mt-3 flex items-center justify-between gap-2 border-t border-ink-primary/[0.07] pt-1.5">
+        <CopyContextButton task={task} onCopy={onCopy} />
+        <HandoffSelect task={task} onHandoff={onHandoff} />
       </div>
     </article>
   );
@@ -460,11 +515,16 @@ function TeamStrip({ tasks }) {
   );
 }
 
-// M7 task-owner: handoff toast with a 200 ms fade (DESIGN.md §7).
-function Toast({ toast }) {
+// Toast with a 200 ms fade (DESIGN.md §7): M7 handoffs and M10 copy confirmations.
+// `atTop` moves it out of the way of the modal's buttons while the modal is open.
+function Toast({ toast, atTop = false }) {
   if (!toast) return null;
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-6 z-[60] flex justify-center px-4">
+    <div
+      className={`pointer-events-none fixed inset-x-0 z-[60] flex justify-center px-4 ${
+        atTop ? 'top-6' : 'bottom-6'
+      }`}
+    >
       <div
         role="status"
         aria-live="polite"
@@ -473,13 +533,18 @@ function Toast({ toast }) {
         }`}
       >
         {toast.name && <Avatar name={toast.name} size="sm" />}
+        {toast.icon === 'check' && (
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-due-safe text-white">
+            <CheckIcon className="h-3.5 w-3.5" />
+          </span>
+        )}
         {toast.text}
       </div>
     </div>
   );
 }
 
-function Column({ stage, tasks, onOpen, onAdd, onHandoff }) {
+function Column({ stage, tasks, onOpen, onAdd, onHandoff, onCopy }) {
   return (
     <section className="glass flex min-h-[24rem] flex-col gap-3 bg-white/35 p-3">
       <header className="flex items-center justify-between px-2 pt-1">
@@ -504,7 +569,7 @@ function Column({ stage, tasks, onOpen, onAdd, onHandoff }) {
         </p>
       ) : (
         tasks.map((task) => (
-          <TaskCard key={task.id} task={task} onOpen={onOpen} onHandoff={onHandoff} />
+          <TaskCard key={task.id} task={task} onOpen={onOpen} onHandoff={onHandoff} onCopy={onCopy} />
         ))
       )}
     </section>
@@ -555,6 +620,100 @@ function timeAgo(iso, now = Date.now()) {
   const days = Math.round(hours / 24);
   if (days < 7) return `${days} day${days === 1 ? '' : 's'} ago`;
   return `on ${formatDate(iso.slice(0, 10))}`;
+}
+
+// M10 copy-context: tidy the Context field for pasting.
+// - drops template sections that were never filled in (a heading with only empty bullets)
+// - drops empty bullets inside filled sections
+// - nests the context headings one level under "## Context"
+function cleanContext(markdown = '') {
+  const isEmptyLine = (l) => /^\s*(?:[-*+]|\d+[.)])?\s*$/.test(l);
+  const sections = [];
+  let current = { heading: null, body: [] };
+  for (const line of markdown.replace(/\r\n/g, '\n').split('\n')) {
+    if (/^#{1,6}\s/.test(line)) {
+      sections.push(current);
+      current = { heading: line, body: [] };
+    } else {
+      current.body.push(line);
+    }
+  }
+  sections.push(current);
+
+  return sections
+    .map(({ heading, body }) => {
+      if (body.every(isEmptyLine)) return null;
+      // Keep blank lines (paragraph breaks) but not empty bullets like "- ".
+      const kept = body.filter((l) => !isEmptyLine(l) || !l.trim());
+      const text = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+      if (!heading) return text;
+      const [, hashes, title] = heading.match(/^(#{1,6})\s+(.*)$/);
+      const level = Math.min(6, Math.max(3, hashes.length + 1));
+      return `${'#'.repeat(level)} ${title.trim()}\n${text}`;
+    })
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+// M10 copy-context: the Markdown block that "Copy Context" puts on the clipboard.
+function buildContextMarkdown(task) {
+  const type = (TYPE_STYLE[task.type] ?? TYPE_STYLE.feature).label;
+  const status = STAGES.find((s) => s.id === task.status)?.label ?? task.status;
+  const context = cleanContext(task.context ?? '');
+  const lines = [
+    `# ${task.title.trim() || 'Untitled task'}`,
+    '',
+    "Here's the briefing for a task I'm working on. Read it first, then help me continue from where it stands.",
+    '',
+    `- **Type:** ${type}`,
+    `- **Status:** ${status}`,
+    `- **Owner:** ${task.assignee}`,
+    `- **Due:** ${dueInfo(task).title.replace(/^Due /, '')}`, // "tomorrow · 11 Dec"
+  ];
+  if (task.description?.trim()) {
+    lines.push('', '## Description', '', task.description.trim());
+  }
+  lines.push('', '## Context', '', context || '_No context written yet._');
+  if (task.contextUpdatedAt || task.contextTool) {
+    const parts = [];
+    if (task.contextUpdatedAt) {
+      parts.push(
+        `Context last updated ${new Date(task.contextUpdatedAt).toLocaleString('en-GB', {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        })}`
+      );
+    }
+    if (task.contextTool) parts.push(`last used with ${task.contextTool}`);
+    lines.push('', `_${parts.join(' · ')}_`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+// Copy text to the clipboard; falls back to execCommand where the async API is blocked.
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
 }
 
 // M9 context (stretch): a tiny Markdown renderer for the live preview.
@@ -690,7 +849,7 @@ function Field({ label, children }) {
   );
 }
 
-function TaskModal({ task, onSave, onDelete, onClose }) {
+function TaskModal({ task, onSave, onDelete, onClose, onCopy }) {
   // M9 context: tasks saved before M9 have no context fields yet.
   const [draft, setDraft] = useState(() => ({
     ...task,
@@ -917,6 +1076,15 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
             <span />
           )}
           <div className="flex gap-2">
+            {/* M10 copy-context: copies what is in the modal right now (unsaved edits included) */}
+            <button
+              type="button"
+              onClick={() => onCopy(draft)}
+              className="flex items-center gap-1.5 rounded-xl border border-white/90 bg-white/60 px-4 py-2 text-sm font-medium text-ink-primary hover:bg-white"
+            >
+              <CopyIcon className="h-4 w-4 text-ink-muted" />
+              Copy Context
+            </button>
             <button
               type="button"
               onClick={onClose}
@@ -966,6 +1134,20 @@ export default function App() {
       key: Date.now(),
       visible: true,
     });
+  }
+
+  // M10 copy-context: copy the briefing and confirm with the DESIGN.md §5 toast.
+  async function copyContext(task) {
+    const ok = await copyText(buildContextMarkdown(task));
+    setToast({
+      text: ok
+        ? 'Context copied. Paste it into your AI and keep vibing.'
+        : "Couldn't copy. Your browser blocked the clipboard.",
+      icon: ok ? 'check' : null,
+      key: Date.now(),
+      visible: true,
+    });
+    return ok;
   }
 
   function handoffTask(task, name) {
@@ -1027,17 +1209,19 @@ export default function App() {
             onOpen={setEditing}
             onAdd={(status) => setEditing(emptyTask(status))}
             onHandoff={handoffTask}
+            onCopy={copyContext}
           />
         ))}
       </main>
 
-      <Toast toast={toast} />
+      <Toast toast={toast} atTop={Boolean(editing)} />
 
       {editing && (
         <TaskModal
           key={editing.id ?? 'new'}
           task={editing}
           onSave={saveTask}
+          onCopy={copyContext}
           onDelete={deleteTask}
           onClose={() => setEditing(null)}
         />
