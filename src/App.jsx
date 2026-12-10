@@ -481,6 +481,112 @@ function TaskCard({ task, onOpen, onHandoff, onCopy }) {
   );
 }
 
+// M11 project-deliverables: the four pinned deliverable slots (PRD §5 Anchor).
+const DEFAULT_ANCHORS = [
+  { id: 'presentation', label: 'Presentation', url: null },
+  { id: 'demo', label: 'Demo', url: null },
+  { id: 'report', label: 'Report', url: null },
+  { id: 'documentation', label: 'Documentation', url: null },
+];
+
+// Always four slots in a fixed order, whatever is (or isn't) in localStorage.
+function normalizeAnchors(stored) {
+  const list = Array.isArray(stored) ? stored : [];
+  return DEFAULT_ANCHORS.map((slot) => {
+    const saved = list.find((a) => a && a.id === slot.id);
+    return { ...slot, url: typeof saved?.url === 'string' && saved.url.trim() ? saved.url : null };
+  });
+}
+
+// "figma.com/file/…" -> "https://figma.com/file/…" (only when no scheme was typed).
+function normalizeUrl(value) {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  return /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ? trimmed : `https://${trimmed}`;
+}
+
+const isOpenableUrl = (url) => /^https?:\/\/\S+$/i.test(url ?? '');
+
+function ExternalLinkIcon({ className = '' }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M15 3h6v6" />
+      <path d="M10 14 21 3" />
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+    </svg>
+  );
+}
+
+function AnchorCard({ anchor, onChange }) {
+  const filled = Boolean(anchor.url);
+  const inputId = `anchor-${anchor.id}`;
+  return (
+    <div className="glass flex flex-col gap-2 px-4 py-3">
+      <div className="flex items-center gap-2">
+        {/* Status dot: hollow when empty, solid green once a link is added */}
+        <span
+          aria-hidden="true"
+          className={`h-2.5 w-2.5 shrink-0 rounded-full transition-colors ${
+            filled ? 'bg-due-safe' : 'border-2 border-due-neutral'
+          }`}
+        />
+        <label htmlFor={inputId} className="min-w-0 flex-1 truncate font-heading text-sm font-semibold text-ink-primary">
+          {anchor.label}
+          <span className="sr-only">{filled ? ' (linked)' : ' (no link yet)'}</span>
+        </label>
+        {isOpenableUrl(anchor.url) && (
+          <a
+            href={anchor.url}
+            target="_blank"
+            rel="noreferrer"
+            title={`Open ${anchor.label}`}
+            aria-label={`Open ${anchor.label} in a new tab`}
+            className="-mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-ink-muted transition hover:bg-white/70 hover:text-brand-primary"
+          >
+            <ExternalLinkIcon className="h-3.5 w-3.5" />
+          </a>
+        )}
+      </div>
+      <input
+        id={inputId}
+        type="url"
+        inputMode="url"
+        spellCheck={false}
+        value={anchor.url ?? ''}
+        onChange={(e) => onChange(anchor.id, e.target.value.trim() ? e.target.value : null)}
+        onBlur={(e) => onChange(anchor.id, normalizeUrl(e.target.value))}
+        placeholder="Paste a link…"
+        className="w-full rounded-lg border border-white/80 bg-white/70 px-2.5 py-1.5 text-xs text-ink-primary outline-none placeholder:text-ink-muted focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20"
+      />
+    </div>
+  );
+}
+
+// M11 project-deliverables: one compact row of four glass cards above the board.
+function AnchorBoard({ anchors, onChange }) {
+  const linked = anchors.filter((a) => a.url).length;
+  return (
+    <section aria-labelledby="deliverables-heading" className="mb-5">
+      <div className="mb-2 flex items-baseline justify-between px-1">
+        <h2
+          id="deliverables-heading"
+          className="font-heading text-xs font-semibold uppercase tracking-wider text-ink-muted"
+        >
+          Project deliverables
+        </h2>
+        <span className="text-xs text-ink-muted">
+          {linked} of {anchors.length} linked
+        </span>
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {anchors.map((anchor) => (
+          <AnchorCard key={anchor.id} anchor={anchor} onChange={onChange} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 // M7 task-owner (optional): who is driving what right now.
 function TeamStrip({ tasks }) {
   return (
@@ -1173,8 +1279,13 @@ export default function App() {
     setEditing(null);
   }
 
-  // TODO M11 project-deliverables:
-  //   const [anchors, setAnchors] = useLocalStorage('vibetracker.anchors', [...]);
+  // M11 project-deliverables: the four pinned links, persisted on every change.
+  const [storedAnchors, setAnchors] = useLocalStorage('vibetracker.anchors', DEFAULT_ANCHORS);
+  const anchors = normalizeAnchors(storedAnchors);
+
+  function updateAnchor(id, url) {
+    setAnchors(anchors.map((a) => (a.id === id ? { ...a, url } : a)));
+  }
 
   return (
     <div className="min-h-screen px-8 py-8">
@@ -1196,7 +1307,7 @@ export default function App() {
         </button>
       </header>
 
-      {/* TODO M11 project-deliverables: render the Anchor Board (Presentation / Demo / Report / Documentation) above the board. */}
+      <AnchorBoard anchors={anchors} onChange={updateAnchor} />
 
       <TeamStrip tasks={tasks} />
 
