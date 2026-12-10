@@ -118,14 +118,12 @@ const TYPE_STYLE = {
   feature: {
     label: 'Feature',
     Icon: SparklesIcon,
-    stripe: 'bg-type-feature',
     badge: 'bg-type-feature/15 text-type-feature',
     selected: 'border-type-feature bg-type-feature/10 text-type-feature ring-2 ring-type-feature/20',
   },
   bug: {
     label: 'Bug',
     Icon: BugIcon,
-    stripe: 'bg-type-bug',
     badge: 'bg-type-bug/15 text-type-bug',
     selected: 'border-type-bug bg-type-bug/10 text-type-bug ring-2 ring-type-bug/20',
   },
@@ -209,7 +207,7 @@ function initials(name) {
 const MEMBER_AVATAR = {
   'Alexandra': 'bg-brand-accent text-white',
   'Claude Code': 'bg-brand-primary text-white',
-  'Claude': 'bg-type-feature text-white',
+  'Claude': 'bg-type-feature text-ink-primary',
 };
 
 const AVATAR_SIZE = {
@@ -245,7 +243,7 @@ function HandoffSelect({ task, onHandoff }) {
       onMouseDown={stop}
       onKeyDown={stop}
       onChange={(e) => e.target.value && onHandoff(task, e.target.value)}
-      className="max-w-full cursor-pointer appearance-none rounded-lg border border-white/80 bg-white/70 py-0.5 pl-2 pr-5 text-[11px] font-medium text-brand-primary outline-none transition hover:bg-white focus:ring-2 focus:ring-brand-primary/30"
+      className="cursor-pointer appearance-none whitespace-nowrap rounded-lg border border-white/80 bg-white/70 py-0.5 pl-2 pr-5 text-[11px] font-medium text-brand-primary opacity-0 shadow-sm outline-none transition duration-200 hover:bg-white focus:opacity-100 focus:ring-2 focus:ring-brand-primary/30 group-hover:opacity-100 group-focus-within:opacity-100"
       style={{
         backgroundImage:
           "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234A6CF7' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
@@ -274,18 +272,96 @@ function formatDate(iso) {
   });
 }
 
+// M8 due-tint: the due chip is the one due signal per card (DESIGN.md §2).
+// Overdue cards also get a very subtle red wash. Full class strings for Tailwind.
+const DUE_STYLE = {
+  safe: {
+    chip: 'bg-due-safe/15 text-ink-primary',
+    dot: 'bg-due-safe',
+  },
+  warning: {
+    chip: 'bg-due-warning/25 text-ink-primary',
+    dot: 'bg-due-warning',
+  },
+  overdue: {
+    tint: 'bg-due-overdue/5',
+    chip: 'bg-due-overdue text-white',
+    dot: 'bg-white',
+  },
+  neutral: {
+    chip: 'bg-due-neutral/20 text-ink-muted',
+    dot: 'bg-due-neutral',
+  },
+};
+
+// Local midnight for an ISO 'YYYY-MM-DD' (or today when omitted).
+function localDay(iso) {
+  if (iso) {
+    const [y, m, d] = iso.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * M8 due-tint: derive the due state from the existing fields (no new field).
+ * A task is due at the end of its due day.
+ *   done              -> neutral (always, even if it was overdue)
+ *   no due date       -> neutral
+ *   due date passed   -> overdue
+ *   due today         -> warning (less than 24 h left)
+ *   due tomorrow      -> warning (the 24–48 h gap between "<24 h" and ">2 days")
+ *   2+ days out       -> safe
+ * Returns { state, label, title }.
+ */
+function dueInfo(task) {
+  const dateText = task.dueDate ? formatDate(task.dueDate) : 'No due date';
+  if (task.status === 'done') {
+    return { state: 'neutral', label: 'Done', title: `Done · was due ${dateText}` };
+  }
+  if (!task.dueDate) {
+    return { state: 'neutral', label: 'No date', title: 'No due date' };
+  }
+
+  const today = localDay();
+  const due = localDay(task.dueDate);
+  const daysLeft = Math.round((due - today) / DAY_MS);
+
+  if (daysLeft < 0) {
+    const late = -daysLeft;
+    return {
+      state: 'overdue',
+      label: `${late}d overdue`,
+      title: `Overdue by ${late} day${late === 1 ? '' : 's'} · was due ${dateText}`,
+    };
+  }
+  if (daysLeft === 0) {
+    return { state: 'warning', label: 'Due today', title: `Due today · ${dateText}` };
+  }
+  if (daysLeft === 1) {
+    return { state: 'warning', label: 'Tomorrow', title: `Due tomorrow · ${dateText}` };
+  }
+  return { state: 'safe', label: dateText, title: `Due ${dateText} · in ${daysLeft} days` };
+}
+
 function TaskCard({ task, onOpen, onHandoff }) {
-  const typeStyle = TYPE_STYLE[task.type] ?? TYPE_STYLE.feature;
+  const due = dueInfo(task);
+  const dueStyle = DUE_STYLE[due.state];
   return (
     // The whole card opens the modal on click; keyboard users get the title button.
     // (The card is no longer role="button" because it now contains the handoff select.)
     <article
       onClick={() => onOpen(task)}
-      className="glass relative cursor-pointer overflow-hidden p-4 pl-5 text-left transition focus-within:ring-2 focus-within:ring-brand-primary/30 hover:-translate-y-0.5 hover:bg-white/70"
+      className="glass group relative cursor-pointer overflow-hidden p-4 text-left transition focus-within:ring-2 focus-within:ring-brand-primary/30 hover:-translate-y-0.5 hover:bg-white/70"
     >
-      {/* M6 tag-style: type accent stripe on the left edge */}
-      <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1 ${typeStyle.stripe}`} />
-      <div className="flex items-start justify-between gap-3">
+      {/* M8 due-tint: overdue only, a faint red wash over the white glass */}
+      {dueStyle.tint && (
+        <span aria-hidden="true" className={`pointer-events-none absolute inset-0 ${dueStyle.tint}`} />
+      )}
+      <div className="relative flex items-start justify-between gap-3">
         <h3 className="pt-1 text-sm font-medium text-ink-primary">
           <button
             type="button"
@@ -301,18 +377,30 @@ function TaskCard({ task, onOpen, onHandoff }) {
         <TypeBadge type={task.type} className="-mr-1 -mt-1" />
       </div>
       {task.description && (
-        <p className="mt-1 line-clamp-2 text-xs text-ink-muted">{task.description}</p>
+        <p className="relative mt-1 line-clamp-2 text-xs text-ink-muted">{task.description}</p>
       )}
-      {/* M7 task-owner: owner avatar + handoff */}
-      <div className="mt-4 flex items-end justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5">
+      {/* Footer: avatar · name · due chip on one centered line.
+          M7 task-owner: on hover / keyboard focus the "Hand off to…" select takes the
+          chip's place (absolutely positioned, so it never reserves space). */}
+      <div className="relative mt-4 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <Avatar name={task.assignee} size="md" />
-          <div className="min-w-0">
-            <p className="truncate text-xs font-semibold text-ink-primary">{task.assignee}</p>
+          <p className="truncate text-xs font-semibold text-ink-primary">{task.assignee}</p>
+        </div>
+        <div className="relative flex shrink-0 items-center">
+          {/* M8 due-tint: due chip (label, not just color) */}
+          <span
+            title={due.title}
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold transition-opacity duration-200 group-focus-within:opacity-0 group-hover:opacity-0 ${dueStyle.chip}`}
+          >
+            <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dueStyle.dot}`} />
+            {due.label}
+            <span className="sr-only"> ({due.title})</span>
+          </span>
+          <div className="absolute right-0 top-1/2 flex -translate-y-1/2">
             <HandoffSelect task={task} onHandoff={onHandoff} />
           </div>
         </div>
-        <span className="shrink-0 pb-0.5 text-xs text-ink-muted">{formatDate(task.dueDate)}</span>
       </div>
     </article>
   );
@@ -455,12 +543,7 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink-primary/30 p-4 backdrop-blur-sm"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <form onSubmit={handleSubmit} className="glass-strong relative w-full max-w-lg overflow-hidden p-6">
-        {/* M6 tag-style: same type accent as the card, along the top edge */}
-        <span
-          aria-hidden="true"
-          className={`absolute inset-x-0 top-0 h-1 ${(TYPE_STYLE[draft.type] ?? TYPE_STYLE.feature).stripe}`}
-        />
+      <form onSubmit={handleSubmit} className="glass-strong w-full max-w-lg p-6">
         <div className="mb-5 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <TypeBadge type={draft.type} />
