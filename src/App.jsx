@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 
 /**
  * Vibecoding Project Tracker — starter scaffold.
@@ -30,6 +30,7 @@ import { useState, useEffect } from 'react';
  * @property {'todo'|'in-progress'|'review'|'done'} status
  * @property {string} assignee
  * @property {string|null} dueDate     ISO 'YYYY-MM-DD'
+ * @property {string|null} [dueTime]   M12: optional 'HH:MM'; empty = end of the due day
  * @property {string} createdDate      ISO 'YYYY-MM-DD'
  * @property {string} [context]                 M9: Markdown briefing for the next AI teammate
  * @property {string|null} [contextTool]        M9: one of CONTEXT_TOOLS, or null
@@ -276,7 +277,7 @@ function HandoffSelect({ task, onHandoff }) {
       onMouseDown={stop}
       onKeyDown={stop}
       onChange={(e) => e.target.value && onHandoff(task, e.target.value)}
-      className="cursor-pointer appearance-none whitespace-nowrap rounded-lg border border-white/80 bg-white/70 py-0.5 pl-2 pr-5 text-[11px] font-medium text-brand-primary opacity-0 shadow-sm outline-none transition duration-200 hover:bg-white focus:opacity-100 focus:ring-2 focus:ring-brand-primary/30 group-hover:opacity-100 group-focus-within:opacity-100"
+      className="min-w-0 cursor-pointer appearance-none truncate whitespace-nowrap rounded-lg border border-white/80 bg-white/70 py-0.5 pl-2 pr-5 text-[11px] font-medium text-brand-primary opacity-0 shadow-sm outline-none transition duration-200 hover:bg-white focus:opacity-100 focus:ring-2 focus:ring-brand-primary/30 group-hover:opacity-100 group-focus-within:opacity-100"
       style={{
         backgroundImage:
           "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234A6CF7' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")",
@@ -327,6 +328,12 @@ const DUE_STYLE = {
   },
 };
 
+// 'YYYY-MM-DD' for a local Date (toISOString would shift to UTC).
+function isoLocal(date) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 // Local midnight for an ISO 'YYYY-MM-DD' (or today when omitted).
 function localDay(iso) {
   if (iso) {
@@ -340,44 +347,65 @@ function localDay(iso) {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * M8 due-tint: derive the due state from the existing fields (no new field).
- * A task is due at the end of its due day.
- *   done              -> neutral (always, even if it was overdue)
- *   no due date       -> neutral
- *   due date passed   -> overdue
- *   due today         -> warning (less than 24 h left)
- *   due tomorrow      -> warning (the 24–48 h gap between "<24 h" and ">2 days")
- *   2+ days out       -> safe
+ * M8 due-tint (+ M12 due time): derive the due state from dueDate and the optional
+ * dueTime ('HH:MM'). Without a time, a task is due at the end of its due day.
+ *   done                     -> neutral (always, even if it was overdue)
+ *   no due date              -> neutral
+ *   due moment has passed    -> overdue (to the minute when a time is set)
+ *   less than 24 h left      -> warning
+ *   due tomorrow             -> warning (the gap between "<24 h" and "2+ days")
+ *   otherwise (2+ days out)  -> safe
  * Returns { state, label, title }.
  */
-function dueInfo(task) {
+const validTime = (t) => (typeof t === 'string' && /^\d{2}:\d{2}$/.test(t) ? t : null);
+
+function dueInfo(task, now = new Date()) {
+  const time = validTime(task.dueTime);
+  const at = time ? ` at ${time}` : '';
   const dateText = task.dueDate ? formatDate(task.dueDate) : 'No due date';
   if (task.status === 'done') {
-    return { state: 'neutral', label: 'Done', title: `Done · was due ${dateText}` };
+    return { state: 'neutral', label: 'Done', title: `Done · was due ${dateText}${task.dueDate ? at : ''}` };
   }
   if (!task.dueDate) {
     return { state: 'neutral', label: 'No date', title: 'No due date' };
   }
 
-  const today = localDay();
-  const due = localDay(task.dueDate);
-  const daysLeft = Math.round((due - today) / DAY_MS);
+  const dueDay = localDay(task.dueDate);
+  const daysLeft = Math.round((dueDay - localDay()) / DAY_MS); // calendar days
+  let dueAt;
+  if (time) {
+    const [h, m] = time.split(':').map(Number);
+    dueAt = new Date(dueDay.getFullYear(), dueDay.getMonth(), dueDay.getDate(), h, m);
+  } else {
+    dueAt = new Date(dueDay.getFullYear(), dueDay.getMonth(), dueDay.getDate() + 1); // end of day
+  }
+  const msLeft = dueAt - now;
 
-  if (daysLeft < 0) {
-    const late = -daysLeft;
-    return {
-      state: 'overdue',
-      label: `${late}d overdue`,
-      title: `Overdue by ${late} day${late === 1 ? '' : 's'} · was due ${dateText}`,
-    };
+  if (msLeft <= 0) {
+    if (daysLeft < 0) {
+      const late = -daysLeft;
+      return {
+        state: 'overdue',
+        label: `${late}d overdue`,
+        title: `Overdue by ${late} day${late === 1 ? '' : 's'} · was due ${dateText}${at}`,
+      };
+    }
+    // Due earlier today and the time has passed.
+    const lateMin = Math.max(1, Math.floor(-msLeft / 60_000));
+    const lateText = lateMin < 60 ? `${lateMin}m` : `${Math.floor(lateMin / 60)}h`;
+    return { state: 'overdue', label: `${lateText} overdue`, title: `Overdue by ${lateText} · was due today${at}` };
   }
   if (daysLeft === 0) {
-    return { state: 'warning', label: 'Due today', title: `Due today · ${dateText}` };
+    return { state: 'warning', label: time ? `Today ${time}` : 'Due today', title: `Due today${at} · ${dateText}` };
   }
   if (daysLeft === 1) {
-    return { state: 'warning', label: 'Tomorrow', title: `Due tomorrow · ${dateText}` };
+    return { state: 'warning', label: time ? `Tomorrow ${time}` : 'Tomorrow', title: `Due tomorrow${at} · ${dateText}` };
   }
-  return { state: 'safe', label: dateText, title: `Due ${dateText} · in ${daysLeft} days` };
+  return {
+    state: msLeft < DAY_MS ? 'warning' : 'safe',
+    label: time ? `${dateText} ${time}` : dateText,
+    title: `Due ${dateText}${at} · in ${daysLeft} days`,
+  };
 }
 
 // M10 copy-context: always-visible ghost button ("Copy Context") for the card's bottom row.
@@ -398,7 +426,7 @@ function CopyContextButton({ task, onCopy }) {
         if (await onCopy(task)) setCopied(true);
       }}
       onKeyDown={(e) => e.stopPropagation()}
-      className="-ml-1.5 flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-medium text-ink-primary/75 outline-none transition hover:bg-white/70 hover:text-brand-primary focus-visible:ring-2 focus-visible:ring-brand-primary/30"
+      className="-ml-1.5 flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-1.5 py-1 text-xs font-medium text-ink-primary/75 outline-none transition hover:bg-white/70 hover:text-brand-primary focus-visible:ring-2 focus-visible:ring-brand-primary/30"
     >
       {copied ? (
         <>
@@ -415,15 +443,135 @@ function CopyContextButton({ task, onCopy }) {
   );
 }
 
-function TaskCard({ task, onOpen, onHandoff, onCopy }) {
+// M12 "Ship it": confetti + pling when a task moves to Done.
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+// A soft two-note "pling" made with the Web Audio API (no audio file).
+let audioCtx = null;
+function playPling() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    audioCtx ??= new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const t0 = audioCtx.currentTime;
+    [
+      [1046.5, 0], // C6
+      [1568, 0.09], // G6, a moment later
+    ].forEach(([freq, delay]) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const start = t0 + delay;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.16, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.6);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start(start);
+      osc.stop(start + 0.65);
+    });
+  } catch {
+    /* sound is a nice-to-have */
+  }
+}
+
+// About one second of brand-blue and pink confetti on a throwaway canvas.
+const CONFETTI_COLORS = ['#4A6CF7', '#F06CAB', '#8FA4FA', '#F7A8CD'];
+function burstConfetti(x, y, { count = 70, duration = 1000 } = {}) {
+  const dpr = window.devicePixelRatio || 1;
+  const canvas = document.createElement('canvas');
+  canvas.setAttribute('aria-hidden', 'true');
+  canvas.dataset.confetti = '';
+  Object.assign(canvas.style, { position: 'fixed', inset: '0', width: '100vw', height: '100vh', pointerEvents: 'none', zIndex: '70' });
+  canvas.width = window.innerWidth * dpr;
+  canvas.height = window.innerHeight * dpr;
+  document.body.appendChild(canvas);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const pieces = Array.from({ length: count }, () => {
+    const angle = -Math.PI / 2 + (Math.random() - 0.5) * 2.4; // mostly upwards
+    const speed = 4 + Math.random() * 6;
+    return {
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      w: 4 + Math.random() * 4,
+      h: 2.5 + Math.random() * 2,
+      rot: Math.random() * Math.PI,
+      vr: (Math.random() - 0.5) * 0.4,
+      color: CONFETTI_COLORS[Math.floor(Math.random() * CONFETTI_COLORS.length)],
+    };
+  });
+
+  const startedAt = performance.now();
+  let last = startedAt;
+  function frame(now) {
+    const elapsed = now - startedAt;
+    const step = Math.min((now - last) / 16.67, 3); // frame-rate independent
+    last = now;
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    ctx.globalAlpha = elapsed > duration * 0.65 ? Math.max(0, 1 - (elapsed - duration * 0.65) / (duration * 0.35)) : 1;
+    for (const p of pieces) {
+      p.vx *= 0.985 ** step;
+      p.vy = p.vy * 0.985 ** step + 0.28 * step;
+      p.x += p.vx * step;
+      p.y += p.vy * step;
+      p.rot += p.vr * step;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+      ctx.restore();
+    }
+    if (elapsed < duration) requestAnimationFrame(frame);
+    else canvas.remove();
+  }
+  requestAnimationFrame(frame);
+}
+
+// M12 drag and drop: dataTransfer type for a dragged card.
+const DRAG_TYPE = 'application/x-vibeboard-task';
+
+// Controls on a card that must never start a drag (the title button is fine to drag from).
+const NO_DRAG_SELECTOR = 'select, input, textarea, a, button:not([data-card-title])';
+
+function TaskCard({ task, onOpen, onHandoff, onCopy, isDragging, onDragStart, onDragEnd }) {
   const due = dueInfo(task);
   const dueStyle = DUE_STYLE[due.state];
+  // Set on pointer down: did the gesture start on a button / select inside the card?
+  const startedOnControl = useRef(false);
   return (
     // The whole card opens the modal on click; keyboard users get the title button.
     // (The card is no longer role="button" because it now contains the handoff select.)
+    // M12: the card is draggable (native HTML5 DnD); a click without dragging still opens it.
     <article
+      draggable
+      data-task-id={task.id}
+      onPointerDown={(e) => {
+        startedOnControl.current = Boolean(e.target.closest(NO_DRAG_SELECTOR));
+      }}
+      onDragStart={(e) => {
+        if (startedOnControl.current) {
+          e.preventDefault();
+          return;
+        }
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData(DRAG_TYPE, task.id);
+        e.dataTransfer.setData('text/plain', task.title);
+        onDragStart(task.id);
+      }}
+      onDragEnd={onDragEnd}
       onClick={() => onOpen(task)}
-      className="glass group relative cursor-pointer overflow-hidden p-5 pl-6 text-left transition focus-within:ring-2 focus-within:ring-brand-primary/30 hover:-translate-y-0.5 hover:bg-white/70"
+      className={`glass group relative cursor-pointer overflow-hidden p-5 pl-6 text-left transition focus-within:ring-2 focus-within:ring-brand-primary/30 ${
+        isDragging
+          ? 'rotate-2 scale-[0.98] opacity-50 shadow-none'
+          : 'hover:-translate-y-0.5 hover:bg-white/70'
+      }`}
     >
       {/* M8 due-tint: overdue only, a faint red wash over the white glass */}
       {dueStyle.tint && (
@@ -436,11 +584,12 @@ function TaskCard({ task, onOpen, onHandoff, onCopy }) {
         <h3 className="min-w-0 flex-1 text-sm font-medium leading-snug text-ink-primary">
           <button
             type="button"
+            data-card-title
             onClick={(e) => {
               e.stopPropagation();
               onOpen(task);
             }}
-            className="block w-full break-words text-left outline-none"
+            className="block w-full cursor-pointer break-words text-left outline-none"
           >
             {task.title}
           </button>
@@ -587,6 +736,80 @@ function AnchorBoard({ anchors, onChange }) {
   );
 }
 
+// M12 progress overview: counts for the header widget.
+function progressStats(tasks) {
+  const todayIso = isoLocal(localDay());
+  let done = 0;
+  let dueToday = 0;
+  let overdue = 0;
+  for (const task of tasks) {
+    if (task.status === 'done') {
+      done++;
+      continue;
+    }
+    const state = dueInfo(task).state;
+    if (state === 'overdue') overdue++;
+    else if (task.dueDate === todayIso) dueToday++;
+  }
+  const total = tasks.length;
+  return { total, done, open: total - done, dueToday, overdue, percent: total ? Math.round((done / total) * 100) : 0 };
+}
+
+// M12 progress overview: ring + "75% shipped" + open / due today / overdue.
+function ProgressWidget({ tasks }) {
+  const stats = progressStats(tasks);
+  const radius = 15;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference * (1 - stats.percent / 100);
+  return (
+    <div
+      role="group"
+      aria-label="Progress"
+      className="glass flex items-center gap-3 rounded-2xl py-1.5 pl-1.5 pr-4"
+    >
+      <svg viewBox="0 0 40 40" className="h-10 w-10 shrink-0 -rotate-90" aria-hidden="true">
+        <circle cx="20" cy="20" r={radius} fill="none" strokeWidth="4" className="stroke-brand-primary/15" />
+        <circle
+          cx="20"
+          cy="20"
+          r={radius}
+          fill="none"
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          className="stroke-brand-primary"
+          style={{
+            strokeDashoffset: stats.percent === 0 ? circumference : offset,
+            opacity: stats.percent === 0 ? 0 : 1,
+            transition: 'stroke-dashoffset 700ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms',
+          }}
+        />
+      </svg>
+      <div className="leading-tight">
+        <p className="font-heading text-sm font-semibold text-ink-primary">{stats.percent}% shipped</p>
+        <p className="text-[11px] text-ink-muted">
+          {stats.total ? `${stats.done} of ${stats.total} tasks done` : 'No tasks yet'}
+        </p>
+      </div>
+      <span aria-hidden="true" className="hidden h-8 w-px bg-ink-primary/10 lg:block" />
+      <dl className="hidden items-center gap-4 lg:flex">
+        {[
+          ['open', stats.open, false],
+          ['due today', stats.dueToday, false],
+          ['overdue', stats.overdue, stats.overdue > 0],
+        ].map(([label, value, alarm]) => (
+          <div key={label} className="flex flex-col-reverse leading-tight">
+            <dt className={`text-[11px] ${alarm ? 'font-medium text-due-overdue' : 'text-ink-muted'}`}>{label}</dt>
+            <dd className={`font-heading text-sm font-semibold ${alarm ? 'text-due-overdue' : 'text-ink-primary'}`}>
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 // M7 task-owner (optional): who is driving what right now.
 function TeamStrip({ tasks }) {
   return (
@@ -650,9 +873,33 @@ function Toast({ toast, atTop = false }) {
   );
 }
 
-function Column({ stage, tasks, onOpen, onAdd, onHandoff, onCopy }) {
+function Column({ stage, tasks, onOpen, onAdd, onHandoff, onCopy, drag }) {
+  // M12 drag and drop: highlight only when a card from another column hovers here.
+  const isTarget = drag.overColumn === stage.id && drag.task && drag.task.status !== stage.id;
   return (
-    <section className="glass flex min-h-[24rem] flex-col gap-3 bg-white/35 p-3">
+    <section
+      onDragOver={(e) => {
+        if (!drag.task) return;
+        e.preventDefault(); // allow dropping here
+        e.dataTransfer.dropEffect = 'move';
+        if (drag.overColumn !== stage.id) drag.setOverColumn(stage.id);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget) && drag.overColumn === stage.id) {
+          drag.setOverColumn(null);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        const id = e.dataTransfer.getData(DRAG_TYPE) || drag.task?.id;
+        if (id) drag.onDrop(id, stage.id);
+      }}
+      className={`glass flex min-h-[24rem] flex-col gap-3 p-3 transition-colors duration-150 ${
+        isTarget
+          ? 'bg-brand-primary/10 outline-dashed outline-2 -outline-offset-4 outline-brand-primary/50'
+          : 'bg-white/35'
+      }`}
+    >
       <header className="flex items-center justify-between px-2 pt-1">
         <div className="flex items-center gap-2">
           <span className={`h-2.5 w-2.5 rounded-full ${STAGE_DOT[stage.id]}`} />
@@ -675,7 +922,16 @@ function Column({ stage, tasks, onOpen, onAdd, onHandoff, onCopy }) {
         </p>
       ) : (
         tasks.map((task) => (
-          <TaskCard key={task.id} task={task} onOpen={onOpen} onHandoff={onHandoff} onCopy={onCopy} />
+          <TaskCard
+            key={task.id}
+            task={task}
+            onOpen={onOpen}
+            onHandoff={onHandoff}
+            onCopy={onCopy}
+            isDragging={drag.task?.id === task.id}
+            onDragStart={drag.start}
+            onDragEnd={drag.end}
+          />
         ))
       )}
     </section>
@@ -708,6 +964,7 @@ function emptyTask(status = 'todo') {
     status,
     assignee: TEAM[0],
     dueDate: isoDate(3),
+    dueTime: null,
     createdDate: isoDate(0),
     context: CONTEXT_TEMPLATE,
     contextTool: null,
@@ -1094,14 +1351,36 @@ function TaskModal({ task, onSave, onDelete, onClose, onCopy }) {
                 ))}
               </select>
             </Field>
-            <Field label="Due date">
-              <input
-                type="date"
-                value={draft.dueDate || ''}
-                onChange={(e) => setDraft({ ...draft, dueDate: e.target.value || null })}
-                className={fieldClass}
-              />
-            </Field>
+            <div>
+              <label htmlFor="due-date" className="block text-xs font-medium text-ink-muted">
+                Due date <span className="font-normal">· time optional</span>
+              </label>
+              {/* M12 due time: optional; empty = end of the due day */}
+              <div className="flex gap-2">
+                <input
+                  id="due-date"
+                  type="date"
+                  value={draft.dueDate || ''}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      dueDate: e.target.value || null,
+                      dueTime: e.target.value ? draft.dueTime ?? null : null,
+                    })
+                  }
+                  className={`${fieldClass} min-w-0 flex-1`}
+                />
+                <input
+                  type="time"
+                  aria-label="Due time (optional, empty means end of day)"
+                  title="Optional. Leave empty for end of day."
+                  value={draft.dueTime || ''}
+                  disabled={!draft.dueDate}
+                  onChange={(e) => setDraft({ ...draft, dueTime: e.target.value || null })}
+                  className={`${fieldClass} w-[7.5rem] shrink-0 disabled:opacity-50`}
+                />
+              </div>
+            </div>
           </div>
           {!isNew && (
             <p className="text-xs text-ink-muted">Created {formatDate(draft.createdDate)}</p>
@@ -1215,6 +1494,13 @@ export default function App() {
   // M4 data-model: tasks live in localStorage, seeded on first load.
   const [tasks, setTasks] = useLocalStorage('vibetracker.tasks', SEED_TASKS);
 
+  // M12: re-render once a minute so due states and the progress stats stay current.
+  const [, setMinute] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setMinute((m) => m + 1), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
   // M5 crud-modal: the task currently open in the modal (null = closed).
   const [editing, setEditing] = useState(null);
 
@@ -1270,6 +1556,8 @@ export default function App() {
       setTasks(tasks.map((t) => (t.id === task.id ? task : t)));
       // Changing the assignee in the modal is a handoff too.
       if (before && before.assignee !== task.assignee) announceHandoff(task.assignee);
+      // M12: moving it to Done via the status dropdown + Save ships it.
+      if (before && before.status !== 'done' && task.status === 'done') shipIt(task.id);
     }
     setEditing(null);
   }
@@ -1278,6 +1566,51 @@ export default function App() {
     setTasks(tasks.filter((t) => t.id !== id));
     setEditing(null);
   }
+
+  // M12 "Ship it": the sound plays right away (inside the user's gesture); the confetti
+  // waits for the next render so it can start from the card's new spot in Done.
+  const [celebration, setCelebration] = useState(null);
+
+  function shipIt(taskId) {
+    playPling();
+    if (!prefersReducedMotion()) setCelebration({ taskId, key: Date.now() });
+  }
+
+  useEffect(() => {
+    if (!celebration) return;
+    const card = document.querySelector(`[data-task-id="${CSS.escape(celebration.taskId)}"]`);
+    const rect = card?.getBoundingClientRect();
+    const x = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+    const y = rect ? rect.top + Math.min(rect.height / 2, 60) : window.innerHeight / 2;
+    burstConfetti(x, y);
+  }, [celebration]);
+
+  // M12 drag and drop: which card is being dragged, and which column it hovers.
+  const [draggingId, setDraggingId] = useState(null);
+  const [overColumn, setOverColumn] = useState(null);
+
+  function moveTask(id, status) {
+    const task = tasks.find((t) => t.id === id);
+    if (!task || task.status === status) return;
+    setTasks(tasks.map((t) => (t.id === id ? { ...t, status } : t)));
+    if (status === 'done') shipIt(id);
+  }
+
+  const drag = {
+    task: tasks.find((t) => t.id === draggingId) ?? null,
+    overColumn,
+    setOverColumn,
+    start: setDraggingId,
+    end: () => {
+      setDraggingId(null);
+      setOverColumn(null);
+    },
+    onDrop: (id, status) => {
+      moveTask(id, status);
+      setDraggingId(null);
+      setOverColumn(null);
+    },
+  };
 
   // M11 project-deliverables: the four pinned links, persisted on every change.
   const [storedAnchors, setAnchors] = useLocalStorage('vibetracker.anchors', DEFAULT_ANCHORS);
@@ -1290,13 +1623,17 @@ export default function App() {
   return (
     <div className="min-h-screen px-8 py-8">
       <header className="mb-8 flex items-center justify-between gap-4">
-        <div>
-          <h1 className="font-heading text-2xl font-bold text-brand-primary">
-            VibeBoard<span className="text-brand-accent">.</span>
-          </h1>
-          <p className="mt-0.5 text-sm text-ink-muted">
-            Track every vibecoding task from first prompt to shipped feature.
-          </p>
+        <div className="flex min-w-0 items-center gap-6">
+          <div className="min-w-0">
+            <h1 className="font-heading text-2xl font-bold text-brand-primary">
+              VibeBoard<span className="text-brand-accent">.</span>
+            </h1>
+            <p className="mt-0.5 text-sm text-ink-muted">
+              Track every vibecoding task from first prompt to shipped feature.
+            </p>
+          </div>
+          {/* M12 progress overview */}
+          <ProgressWidget tasks={tasks} />
         </div>
         <button
           type="button"
@@ -1321,6 +1658,7 @@ export default function App() {
             onAdd={(status) => setEditing(emptyTask(status))}
             onHandoff={handoffTask}
             onCopy={copyContext}
+            drag={drag}
           />
         ))}
       </main>
