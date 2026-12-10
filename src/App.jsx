@@ -149,9 +149,15 @@ function formatDate(iso) {
   });
 }
 
-function TaskCard({ task }) {
+function TaskCard({ task, onOpen }) {
   return (
-    <article className="glass p-4 transition hover:-translate-y-0.5 hover:bg-white/70">
+    <article
+      role="button"
+      tabIndex={0}
+      onClick={() => onOpen(task)}
+      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onOpen(task)}
+      className="glass cursor-pointer p-4 text-left transition hover:-translate-y-0.5 hover:bg-white/70 focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
+    >
       <h3 className="text-sm font-medium text-ink-primary">{task.title}</h3>
       {task.description && (
         <p className="mt-1 line-clamp-2 text-xs text-ink-muted">{task.description}</p>
@@ -172,7 +178,7 @@ function TaskCard({ task }) {
   );
 }
 
-function Column({ stage, tasks }) {
+function Column({ stage, tasks, onOpen, onAdd }) {
   return (
     <section className="glass flex min-h-[24rem] flex-col gap-3 bg-white/35 p-3">
       <header className="flex items-center justify-between px-2 pt-1">
@@ -183,15 +189,181 @@ function Column({ stage, tasks }) {
             {tasks.length}
           </span>
         </div>
+        <button
+          type="button"
+          onClick={() => onAdd(stage.id)}
+          className="text-xs font-medium text-brand-primary hover:underline"
+        >
+          + New card
+        </button>
       </header>
       {tasks.length === 0 ? (
         <p className="rounded-xl border border-dashed border-white/90 p-4 text-center text-xs text-ink-muted">
           Nothing here yet. Your next idea fits right here.
         </p>
       ) : (
-        tasks.map((task) => <TaskCard key={task.id} task={task} />)
+        tasks.map((task) => <TaskCard key={task.id} task={task} onOpen={onOpen} />)
       )}
     </section>
+  );
+}
+
+// M5 crud-modal: one modal for create and edit.
+function emptyTask(status = 'todo') {
+  return {
+    id: null,
+    title: '',
+    description: '',
+    type: 'feature',
+    status,
+    assignee: TEAM[0],
+    dueDate: isoDate(3),
+    createdDate: isoDate(0),
+  };
+}
+
+const fieldClass =
+  'mt-1 w-full rounded-xl border border-white/80 bg-white/80 px-3 py-2 text-sm text-ink-primary outline-none focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20';
+
+function Field({ label, children }) {
+  return (
+    <label className="block text-xs font-medium text-ink-muted">
+      {label}
+      {children}
+    </label>
+  );
+}
+
+function TaskModal({ task, onSave, onDelete, onClose }) {
+  const [draft, setDraft] = useState(task);
+  const isNew = task.id === null;
+  const set = (key) => (e) => setDraft({ ...draft, [key]: e.target.value });
+
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  function handleSubmit(e) {
+    e.preventDefault();
+    if (!draft.title.trim()) return;
+    onSave({ ...draft, title: draft.title.trim() });
+  }
+
+  function handleDelete() {
+    if (window.confirm("Delete this task? This can't be undone.")) onDelete(task.id);
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink-primary/30 p-4 backdrop-blur-sm"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <form onSubmit={handleSubmit} className="glass-strong w-full max-w-lg p-6">
+        <div className="mb-5 flex items-center justify-between">
+          <h2 className="font-heading text-lg font-semibold text-ink-primary">
+            {isNew ? 'New task' : 'Edit task'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="rounded-full px-2 text-xl leading-none text-ink-muted hover:text-ink-primary"
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          <Field label="Title">
+            <input
+              autoFocus
+              required
+              value={draft.title}
+              onChange={set('title')}
+              placeholder="Fix the nav on mobile"
+              className={fieldClass}
+            />
+          </Field>
+          <Field label="Description">
+            <textarea
+              rows={3}
+              value={draft.description}
+              onChange={set('description')}
+              placeholder="What needs to happen?"
+              className={fieldClass}
+            />
+          </Field>
+          <div className="grid grid-cols-2 gap-4">
+            <Field label="Type">
+              <select value={draft.type} onChange={set('type')} className={fieldClass}>
+                <option value="feature">Feature</option>
+                <option value="bug">Bug</option>
+              </select>
+            </Field>
+            <Field label="Status">
+              <select value={draft.status} onChange={set('status')} className={fieldClass}>
+                {STAGES.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Assignee">
+              <select value={draft.assignee} onChange={set('assignee')} className={fieldClass}>
+                {TEAM.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Due date">
+              <input
+                type="date"
+                value={draft.dueDate || ''}
+                onChange={(e) => setDraft({ ...draft, dueDate: e.target.value || null })}
+                className={fieldClass}
+              />
+            </Field>
+          </div>
+          {!isNew && (
+            <p className="text-xs text-ink-muted">Created {formatDate(draft.createdDate)}</p>
+          )}
+        </div>
+
+        <div className="mt-6 flex items-center justify-between">
+          {!isNew ? (
+            <button
+              type="button"
+              onClick={handleDelete}
+              className="rounded-xl px-3 py-2 text-sm font-medium text-due-overdue hover:bg-due-overdue/10"
+            >
+              Delete
+            </button>
+          ) : (
+            <span />
+          )}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-white/90 bg-white/60 px-4 py-2 text-sm font-medium text-ink-primary hover:bg-white"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="rounded-xl bg-brand-primary px-4 py-2 text-sm font-semibold text-white hover:bg-brand-primary/90"
+            >
+              {isNew ? 'Add task' : 'Save'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
   );
 }
 
@@ -199,9 +371,23 @@ export default function App() {
   // M4 data-model: tasks live in localStorage, seeded on first load.
   const [tasks, setTasks] = useLocalStorage('vibetracker.tasks', SEED_TASKS);
 
-  // TODO M5 crud-modal:
-  //   const [editing, setEditing] = useState(null);
-  //
+  // M5 crud-modal: the task currently open in the modal (null = closed).
+  const [editing, setEditing] = useState(null);
+
+  function saveTask(task) {
+    if (task.id === null) {
+      setTasks([...tasks, { ...task, id: crypto.randomUUID() }]);
+    } else {
+      setTasks(tasks.map((t) => (t.id === task.id ? task : t)));
+    }
+    setEditing(null);
+  }
+
+  function deleteTask(id) {
+    setTasks(tasks.filter((t) => t.id !== id));
+    setEditing(null);
+  }
+
   // TODO M11 project-deliverables:
   //   const [anchors, setAnchors] = useLocalStorage('vibetracker.anchors', [...]);
 
@@ -216,20 +402,38 @@ export default function App() {
             Track every vibecoding task from first prompt to shipped feature.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => setEditing(emptyTask())}
+          className="rounded-xl bg-brand-primary px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-brand-primary/25 transition hover:bg-brand-primary/90"
+        >
+          + New task
+        </button>
       </header>
 
       {/* TODO M11 project-deliverables: render the Anchor Board (Presentation / Demo / Report / Documentation) above the board. */}
 
-      {/* TODO M5 crud-modal: "+" button + edit-on-click modal. */}
       <main className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-4">
         {STAGES.map((stage) => (
           <Column
             key={stage.id}
             stage={stage}
             tasks={tasks.filter((task) => task.status === stage.id)}
+            onOpen={setEditing}
+            onAdd={(status) => setEditing(emptyTask(status))}
           />
         ))}
       </main>
+
+      {editing && (
+        <TaskModal
+          key={editing.id ?? 'new'}
+          task={editing}
+          onSave={saveTask}
+          onDelete={deleteTask}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </div>
   );
 }
