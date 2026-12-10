@@ -18,8 +18,10 @@ export default {
           muted: '#6A7189',
         },
         // M6 tag-style
-        feature: '#3DA5F4', // sky blue
-        bug: '#F25C7A',     // rose
+        type: {
+          feature: '#3DA5F4', // sky blue  -> bg-type-feature
+          bug: '#F25C7A',     // rose      -> bg-type-bug
+        },
         // M8 due-tint
         due: {
           safe: '#2FB38A',

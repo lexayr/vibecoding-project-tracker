@@ -81,6 +81,70 @@ const STAGE_DOT = {
   'done': 'bg-due-safe',
 };
 
+// M6 tag-style: Lucide icons ("sparkles" and "bug"), inlined so no icon package is needed.
+function SparklesIcon({ className = '' }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" />
+      <path d="M20 3v4" />
+      <path d="M22 5h-4" />
+      <path d="M4 17v2" />
+      <path d="M5 18H3" />
+    </svg>
+  );
+}
+
+function BugIcon({ className = '' }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="m8 2 1.88 1.88" />
+      <path d="M14.12 3.88 16 2" />
+      <path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1" />
+      <path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6" />
+      <path d="M12 20v-9" />
+      <path d="M6.53 9C4.6 8.8 3 7.1 3 5" />
+      <path d="M6 13H2" />
+      <path d="M3 21c0-2.1 1.7-3.9 3.8-4" />
+      <path d="M20.97 5c0 2.1-1.6 3.8-3.5 4" />
+      <path d="M22 13h-4" />
+      <path d="M17.2 17c2.1.1 3.8 1.9 3.8 4" />
+    </svg>
+  );
+}
+
+// M6 tag-style: one color scheme per task type, shared by the card and the modal.
+// Full class strings (no string building) so Tailwind keeps them in the build.
+const TYPE_STYLE = {
+  feature: {
+    label: 'Feature',
+    Icon: SparklesIcon,
+    stripe: 'bg-type-feature',
+    badge: 'bg-type-feature/15 text-type-feature',
+    selected: 'border-type-feature bg-type-feature/10 text-type-feature ring-2 ring-type-feature/20',
+  },
+  bug: {
+    label: 'Bug',
+    Icon: BugIcon,
+    stripe: 'bg-type-bug',
+    badge: 'bg-type-bug/15 text-type-bug',
+    selected: 'border-type-bug bg-type-bug/10 text-type-bug ring-2 ring-type-bug/20',
+  },
+};
+
+function TypeBadge({ type, className = '' }) {
+  const style = TYPE_STYLE[type] ?? TYPE_STYLE.feature;
+  const { Icon } = style;
+  return (
+    <span
+      title={style.label}
+      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${style.badge} ${className}`}
+    >
+      <Icon className="h-3.5 w-3.5" />
+      <span className="sr-only">{style.label}</span>
+    </span>
+  );
+}
+
 // Offset a date by n days and return 'YYYY-MM-DD'.
 function isoDate(offsetDays = 0) {
   const d = new Date();
@@ -150,15 +214,21 @@ function formatDate(iso) {
 }
 
 function TaskCard({ task, onOpen }) {
+  const typeStyle = TYPE_STYLE[task.type] ?? TYPE_STYLE.feature;
   return (
     <article
       role="button"
       tabIndex={0}
       onClick={() => onOpen(task)}
       onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && onOpen(task)}
-      className="glass cursor-pointer p-4 text-left transition hover:-translate-y-0.5 hover:bg-white/70 focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
+      className="glass relative cursor-pointer overflow-hidden p-4 pl-5 text-left transition hover:-translate-y-0.5 hover:bg-white/70 focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
     >
-      <h3 className="text-sm font-medium text-ink-primary">{task.title}</h3>
+      {/* M6 tag-style: type accent stripe on the left edge */}
+      <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-1 ${typeStyle.stripe}`} />
+      <div className="flex items-start justify-between gap-3">
+        <h3 className="pt-1 text-sm font-medium text-ink-primary">{task.title}</h3>
+        <TypeBadge type={task.type} className="-mr-1 -mt-1" />
+      </div>
       {task.description && (
         <p className="mt-1 line-clamp-2 text-xs text-ink-muted">{task.description}</p>
       )}
@@ -260,11 +330,19 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink-primary/30 p-4 backdrop-blur-sm"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <form onSubmit={handleSubmit} className="glass-strong w-full max-w-lg p-6">
+      <form onSubmit={handleSubmit} className="glass-strong relative w-full max-w-lg overflow-hidden p-6">
+        {/* M6 tag-style: same type accent as the card, along the top edge */}
+        <span
+          aria-hidden="true"
+          className={`absolute inset-x-0 top-0 h-1 ${(TYPE_STYLE[draft.type] ?? TYPE_STYLE.feature).stripe}`}
+        />
         <div className="mb-5 flex items-center justify-between">
-          <h2 className="font-heading text-lg font-semibold text-ink-primary">
-            {isNew ? 'New task' : 'Edit task'}
-          </h2>
+          <div className="flex items-center gap-3">
+            <TypeBadge type={draft.type} />
+            <h2 className="font-heading text-lg font-semibold text-ink-primary">
+              {isNew ? 'New task' : 'Edit task'}
+            </h2>
+          </div>
           <button
             type="button"
             onClick={onClose}
@@ -296,12 +374,34 @@ function TaskModal({ task, onSave, onDelete, onClose }) {
             />
           </Field>
           <div className="grid grid-cols-2 gap-4">
-            <Field label="Type">
-              <select value={draft.type} onChange={set('type')} className={fieldClass}>
-                <option value="feature">Feature</option>
-                <option value="bug">Bug</option>
-              </select>
-            </Field>
+            <div>
+              <span id="type-label" className="block text-xs font-medium text-ink-muted">
+                Type
+              </span>
+              <div role="radiogroup" aria-labelledby="type-label" className="mt-1 grid grid-cols-2 gap-2">
+                {Object.entries(TYPE_STYLE).map(([value, style]) => {
+                  const active = draft.type === value;
+                  const { Icon } = style;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setDraft({ ...draft, type: value })}
+                      className={`flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-sm font-medium outline-none transition focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${
+                        active
+                          ? style.selected
+                          : 'border-white/80 bg-white/80 text-ink-muted hover:text-ink-primary'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                      {style.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <Field label="Status">
               <select value={draft.status} onChange={set('status')} className={fieldClass}>
                 {STAGES.map((s) => (
