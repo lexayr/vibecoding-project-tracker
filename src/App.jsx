@@ -88,7 +88,7 @@ function isoDate(offsetDays = 0) {
   return d.toISOString().slice(0, 10);
 }
 
-// M4 data-model: seed tasks so the board is not empty on first load.
+// M4 data-model: seed tasks so the board is not empty on first load (4 mock tasks, one per column).
 const SEED_TASKS = [
   {
     id: 't1',
